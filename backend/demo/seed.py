@@ -1,0 +1,36 @@
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session
+
+from app.auth.models import Account
+from app.auth.service import hash_password
+from app.orders.models import Order
+
+DEMO_PASSWORD = "ParcelDemo123"
+ACCOUNTS = [
+    ("buyer01", "林禾", "buyer"),
+    ("buyer02", "周予", "buyer"),
+    ("support01", "客服小舟", "support"),
+]
+# 单号、买家、商品、规格、数量、总分、日期、状态、运单号。
+ORDERS = [
+    ("PE-1001", "buyer01", "便携手冲咖啡壶", "砂岩白 · 600 mL", 1, 15900, "2026-12-01", "运输中", "YD-5308"),
+    ("PE-1002", "buyer01", "方格手帐本", "雾蓝 · A5", 2, 5800, "2026-11-29", "驿站代收", "YD-5311"),
+    ("PE-2001", "buyer02", "帆布通勤包", "深橄榄 · 中号", 1, 8900, "2026-11-30", "已签收", "YD-6102"),
+]
+
+
+def seed_demo(db: Session) -> None:
+    """在同一事务中补齐固定样例，重启保留已有业务数据。"""
+    for username, name, role in ACCOUNTS:
+        if db.scalar(select(Account.id).where(Account.username == username)) is None:
+            db.execute(insert(Account).values(username=username, display_name=name, role=role,
+                       password_hash=hash_password(DEMO_PASSWORD)).on_conflict_do_nothing())
+    users = dict(db.execute(select(Account.username, Account.id)).all())
+    for number, username, product, spec, qty, cents, date, status, waybill in ORDERS:
+        db.execute(insert(Order).values(
+            number=number, buyer_id=users[username], product=product, specification=spec,
+            quantity=qty, total_cents=cents, ordered_on=date, status=status,
+            carrier="回音速递（模拟）", tracking_number=waybill,
+        ).on_conflict_do_nothing())
+    db.commit()
