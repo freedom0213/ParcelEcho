@@ -28,6 +28,25 @@ def test_login_and_logout(client):
     assert client.get("/api/auth/me", headers={"Cookie": f"parcel_session={old}"}).status_code == 401
 
 
+@pytest.mark.parametrize(("username", "role", "other_role"), [
+    ("buyer01", "buyer", "support"),
+    ("support01", "support", "buyer"),
+])
+def test_login_entry_does_not_create_or_rotate_session_for_wrong_role(client, username, role, other_role):
+    credentials = {"username": username, "password": DEMO_PASSWORD}
+    url = "/api/auth/login"
+    rejected = client.post(url, json={**credentials, "expected_role": other_role})
+    assert rejected.status_code == 403
+    assert "set-cookie" not in rejected.headers
+    assert client.get("/api/auth/me").status_code == 401
+
+    assert client.post(url, json={**credentials, "expected_role": role}).json()["role"] == role
+    existing_session = client.cookies.get("parcel_session")
+    assert client.post(url, json={**credentials, "expected_role": other_role}).status_code == 403
+    assert client.cookies.get("parcel_session") == existing_session
+    assert client.get("/api/auth/me").json()["role"] == role
+
+
 def test_buyer_ownership(client):
     sign_in(client, "buyer01")
     assert {o["number"] for o in client.get("/api/orders").json()} == {"PE-1001", "PE-1002"}

@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { account, api, money, type Order } from '../../api/client'
 
 defineProps<{ overview: boolean }>()
 const orders = ref<Order[]>([])
 const error = ref('')
 const loading = ref(true)
+const question = ref('')
+const router = useRouter()
+
+function ask() {
+  if (question.value.trim()) {
+    void router.push({ path: '/buyer/assistant', state: { parcelQuestion: question.value.trim() } })
+  }
+}
 async function load() {
   loading.value = true
   error.value = ''
@@ -20,8 +29,11 @@ onMounted(load)
     <small class="muted">买家工作区 · 模拟数据</small>
     <h1>{{ overview ? account?.display_name + '，你好' : '我的订单' }}</h1>
     <div v-if="overview" class="assist"><h2>回音助手</h2>
-      <label for="home-query">关于订单，你想了解什么？</label>
-      <input id="home-query" disabled placeholder="AI 对话将在模型接入后开放">
+      <form @submit.prevent="ask">
+        <label for="home-query">关于订单，你想了解什么？</label>
+        <input id="home-query" v-model="question" maxlength="1200" placeholder="我的包裹运到哪了？">
+        <button class="primary" :disabled="!question.trim()">问回音助手</button>
+      </form>
     </div>
     <div class="sectionhead"><h2>{{ overview ? '最近订单' : '订单列表' }}</h2>
       <RouterLink v-if="overview" to="/buyer/orders">全部订单 →</RouterLink>

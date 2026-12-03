@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, ApiError, money, type TrackingView } from '../../api/client'
 import ShipmentMap from '../../components/ShipmentMap.vue'
 import TrackingTimeline from '../../components/TrackingTimeline.vue'
+import OrderTicketProgress from '../../components/OrderTicketProgress.vue'
 
 const props = defineProps<{ number: string }>()
 const snapshot = ref<TrackingView | null>(null)
@@ -46,6 +47,7 @@ onUnmounted(() => { active = false; window.clearTimeout(timer) })
       <div><small>运单号</small><b>{{ order.tracking_number }}</b></div>
       <div><small>下单日期</small><b>{{ order.ordered_on }}</b></div>
     </div>
+    <RouterLink class="ask-order" :to="{ path: '/buyer/assistant', query: { order: order.number } }">问问这笔订单 →</RouterLink>
     <p v-if="error" role="alert" class="error">更新失败，当前展示上次记录。系统将自动重试。</p>
     <div class="tracking-grid">
       <TrackingTimeline :events="snapshot.events" />
@@ -55,6 +57,7 @@ onUnmounted(() => { active = false; window.clearTimeout(timer) })
       <dl><dt>订单编号</dt><dd>{{ order.number }}</dd><dt>商品规格</dt><dd>{{ order.specification }}</dd>
         <dt>数量</dt><dd>{{ order.quantity }}</dd><dt>实付金额</dt><dd>{{ money(order.total_cents) }}</dd></dl>
     </details>
+    <OrderTicketProgress :number="order.number" />
   </template>
   <div v-else-if="error" role="alert" class="panel"><h2>{{ error }}</h2><p>请返回列表查看当前账号的订单。</p></div>
   <p v-else>正在读取订单和物流…</p>
@@ -67,5 +70,6 @@ h1 { margin:4px 0 0; }.summary { display:flex; flex-wrap:wrap; gap:16px 42px; bo
 .summary small,.summary b { display:block; }.summary b { font-size:15px; }
 .tracking-grid { margin-top:24px; display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:clamp(18px,3vw,38px); }
 summary { color:var(--green); font-weight:600; cursor:pointer; }
+.ask-order { display:inline-block; margin-top:12px; font-weight:600; }
 @media(max-width:840px) { .tracking-grid { grid-template-columns:1fr; } }
 </style>

@@ -2,22 +2,46 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { account, api, ApiError, home, type User } from './api/client'
 import Login from './views/Login.vue'
 import BuyerOrders from './views/buyer/BuyerOrders.vue'
+import Assistant from './views/buyer/Assistant.vue'
 import OrderDetail from './views/buyer/OrderDetail.vue'
 import InfoPage from './views/buyer/InfoPage.vue'
 import Tickets from './views/support/Tickets.vue'
+import SupportHome from './views/support/SupportHome.vue'
+import SupportLogin from './views/support/SupportLogin.vue'
+import SupportGuide from './views/support/SupportGuide.vue'
+import AssistantRuns from './views/support/AssistantRuns.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior: (to, from, savedPosition) => savedPosition ?? (to.path === from.path ? false : { top: 0 }),
   routes: [
     { path: '/', redirect: '/login' },
     { path: '/login', component: Login },
     { path: '/buyer/home', component: BuyerOrders, props: { overview: true } },
     { path: '/buyer/orders', component: BuyerOrders, props: { overview: false } },
     { path: '/buyer/orders/:number', component: OrderDetail, props: true },
-    { path: '/buyer/assistant', component: InfoPage, props: { page: 'assistant' } },
+    { path: '/buyer/assistant', component: Assistant },
     { path: '/buyer/me', component: InfoPage, props: { page: 'me' } },
     { path: '/buyer/about', component: InfoPage, props: { page: 'about' } },
+    { path: '/manage', redirect: '/manage/about' },
+    { path: '/manage/login', component: SupportLogin },
+    { path: '/manage/home', component: SupportHome },
+    { path: '/manage/about', component: SupportGuide, props: { page: 'about' } },
+    { path: '/manage/guide', component: SupportGuide, props: { page: 'guide' } },
     { path: '/manage/tickets', component: Tickets },
+    { path: '/manage/tickets/:id', redirect: to => ({
+      path: '/manage/tickets', query: { ...to.query, ticket: to.params.id },
+    }) },
+    { path: '/manage/assistant', component: AssistantRuns },
+    { path: '/manage/model', component: () => import('./views/support/ModelInfo.vue') },
+    { path: '/manage/knowledge/documents', component: () => import('./views/support/KnowledgeDocuments.vue') },
+    { path: '/manage/knowledge/import', component: () => import('./views/support/KnowledgeImport.vue') },
+    { path: '/manage/knowledge/documents/:id', props: true, component: () => import('./views/support/KnowledgeVersions.vue') },
+    { path: '/manage/knowledge/documents/:id/import', props: true, component: () => import('./views/support/KnowledgeImport.vue') },
+    { path: '/manage/knowledge/documents/:id/versions/:version', props: true, component: () => import('./views/support/KnowledgeChunks.vue') },
+    { path: '/manage/knowledge/search', component: () => import('./views/support/KnowledgeSearch.vue') },
+    { path: '/manage/prompts', component: () => import('./views/support/PromptTemplates.vue') },
+    { path: '/manage/prompts/:scene', props: true, component: () => import('./views/support/PromptVersions.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/login' },
   ],
 })
@@ -30,7 +54,11 @@ router.beforeEach(async to => {
     account.value = null
   }
   const user = account.value
-  if (!user) return to.path === '/login' || '/login'
-  if (to.path === '/login' || (user.role === 'support') !== to.path.startsWith('/manage/')) return home(user)
+  const support = to.path.startsWith('/manage/')
+  const login = support ? '/manage/login' : '/login'
+  if (!user) return to.path === login || login
+  const matchesRole = (user.role === 'support') === support
+  if (to.path === login) return matchesRole ? home(user) : true
+  if (!matchesRole) return home(user)
   return true
 })

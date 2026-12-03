@@ -15,6 +15,7 @@ class EventView(BaseModel):
     description: str
     map_x: int | None
     map_y: int | None
+    coordinates: tuple[float, float] | None = None
 
 
 class TrackingView(BaseModel):

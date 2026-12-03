@@ -1,0 +1,237 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import SkipValidation
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
+
+from app.assistant import knowledge, service
+from app.assistant.models import InvestigationHandoff, InvestigationRun
+from app.auth.models import Account
+from app.auth.service import COOKIE_NAME
+from app.core.migrations import ASSISTANT_CONTEXT_REVISION, revisions
+from app.main import create_app
+from app.tickets.models import Ticket, TicketCase, TicketEvent
+from app.tickets.service import record_station_report
+from demo.seed import DEMO_PASSWORD
+
+PROMPTS = "/api/support/prompts"
+DOCUMENTS = "/api/support/knowledge/documents"
+OBSERVABILITY = "/api/support/assistant"
+BUYER_SCENE = "buyer_logistics_reply"
+SUPPORT_SCENE = "support_ticket_draft"
+LEGACY_RUN = "a" * 32
+
+
+def sign_in(client, username):
+    assert client.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
+
+
+def publish_document(client, title, body, audience):
+    result = client.post(DOCUMENTS, data={"title": title, "audience": audience},
+                         files={"file": ("guide.md", body)})
+    assert result.status_code == 201
+    doc_id = result.json()["document"]["id"]
+    assert client.post(f"{DOCUMENTS}/{doc_id}/versions/1/publish",
+                       json={"expected_active_version": None}).status_code == 200
+    return doc_id
+
+
+def publish_style(client, scene, style):
+    created = client.post(f"{PROMPTS}/{scene}/versions", json={"content": style})
+    assert created.status_code == 201
+    version = created.json()["version"]["version"]
+    activated = client.post(f"{PROMPTS}/{scene}/activate", json={"version": version, "expected_active_version": 1})
+    assert activated.status_code == 200
+    return version
+
+
+def add_ticket(app):
+    with app.state.sessions() as db:
+        buyer = db.scalars(select(Account).where(Account.username == "buyer01")).one()
+        db.add(InvestigationRun(number=LEGACY_RUN, order_number="PE-1001", status="完成",
+                                started_at="2026-01-01T00:00:00+00:00", elapsed_ms=15, steps=[]))
+        ticket = Ticket(order_number="PE-1001", status="核实中")
+        other_ticket = Ticket(order_number="PE-1002", status="核实中")
+        db.add_all([ticket, other_ticket])
+        db.flush()
+        db.add(InvestigationHandoff(
+            number=LEGACY_RUN, buyer_id=buyer.id, order_number=ticket.order_number,
+            question="显示驿站代收了但没收到。",
+            evidence={
+                "运单号": "YD-TEST", "签收": {"status": "驿站代收", "location": "星河驿站"},
+                "凭证": [], "待核实": "是否实际入库", "调查摘要": "此摘要不是独立证据",
+            },
+        ))
+        db.flush()
+        db.add(TicketCase(ticket_id=ticket.id, investigation_id=LEGACY_RUN))
+        db.commit()
+        record_station_report(db, ticket.id, "missing")
+        record_station_report(db, ticket.id, "found")
+        record_station_report(db, other_ticket.id, "missing")
+        first_report, last_report, other_report = db.scalars(
+            select(TicketEvent.id).where(TicketEvent.kind == "station_report").order_by(TicketEvent.id)
+        )
+        return ticket.id, first_report, last_report, other_report
+
+
+def read_context(client, number):
+    result = client.get(OBSERVABILITY, params={"number": number})
+    assert result.status_code == 200
+    return result.json()["runs"][0]["context"]
+
+
+@pytest.fixture
+def clients(tmp_path, monkeypatch):
+    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
+    monkeypatch.setattr(service, "model_key", lambda: "test-key")
+    app = create_app(tmp_path / "assistant-knowledge.db")
+    with TestClient(app) as support, TestClient(app) as buyer:
+        sign_in(support, "support01")
+        sign_in(buyer, "buyer01")
+        yield app, support, buyer
+
+
+def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing(clients, monkeypatch):
+    app, support, buyer = clients
+    doc_id = publish_document(support, "驿站代收处理", "# 驿站代收\n\n内部流程：先复核交接记录。", "support_internal")
+    style = "先陈述已核实事实，再给出下一步。"
+    version = publish_style(support, SUPPORT_SCENE, style)
+    assert support.post(f"{PROMPTS}/{SUPPORT_SCENE}/versions", json={"content": "未发布风格"}).status_code == 201
+    ticket_id, first_report, last_report, other_report = add_ticket(app)
+    detail = f"/api/support/tickets/{ticket_id}"
+    endpoint = detail + "/assistant"
+    seen = []
+
+    def invoke(messages):
+        seen.append((messages[0][1], json.loads(messages[1][1])))
+        return SimpleNamespace(text="核实暂未找到，需继续核对交接。")
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    request = {"message": "按驿站代收流程写回复", "report_id": first_report}
+    assert buyer.post(endpoint, json=request).status_code == 403
+    assert support.post(endpoint, json={**request, "report_id": other_report}).status_code == 404
+    assert support.post("/api/support/tickets/99999/assistant", json=request).status_code == 404
+    assert seen == []
+
+    public_before = buyer.get("/api/orders/PE-1001/tickets").json()
+    ticket_before = support.get(detail).json()
+    result = support.post(endpoint, json=request)
+    assert result.status_code == 200
+    reply = result.json()
+    assert reply["ticket_id"] == ticket_id and reply["report_id"] == first_report
+    assert reply["prompt_version"] == version and reply["draft"] == "核实暂未找到，需继续核对交接。"
+    assert [item["document_id"] for item in reply["sources"]] == [doc_id]
+    rules, payload = seen[0]
+    assert "具体工单事实只能来自" in rules
+    assert "调查摘要" not in payload["证据"]
+    assert payload["证据"]["签收"]["status"] == "驿站代收"
+    assert payload["驿站反馈"]["outcome"] == "missing"
+    assert payload["风格偏好"] == style
+    assert payload["通用处理资料"][0]["内容"] == "内部流程：先复核交接记录。"
+    assert support.get(detail).json() == ticket_before
+    assert buyer.get("/api/orders/PE-1001/tickets").json() == public_before
+
+    context = read_context(support, reply["investigation_id"])
+    assert context["knowledge_status"] == "matched" and context["sources"] == reply["sources"]
+    assert context["knowledge_elapsed_ms"] >= 0 and context["ticket_id"] == ticket_id
+    assert context["prompt_key"] == SUPPORT_SCENE and context["prompt_version"] == version
+    assert read_context(support, LEGACY_RUN) is None
+    assert support.post(endpoint, json={"message": "准备回复"}).json()["report_id"] == last_report
+
+
+class FakeBuyerModel(BaseChatModel):
+    observed: SkipValidation[dict]
+
+    @property
+    def _llm_type(self):
+        return "knowledge-test"
+
+    def bind_tools(self, tools, **kwargs):
+        self.observed["tools"] = [tool.name for tool in tools]
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.observed["system"] = messages[0].content
+        last = messages[-1]
+        if isinstance(last, ToolMessage):
+            reply = AIMessage(content=last.content)
+        else:
+            faq = "search_logistics_faq" in self.observed["tools"]
+            reply = AIMessage(content="", tool_calls=[{
+                "name": "search_logistics_faq" if faq else "query_tracking",
+                "args": {"query": last.content} if faq else {},
+                "id": "retrieve",
+            }])
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def test_buyer_faq_uses_only_public_knowledge_and_keeps_order_tools(clients, monkeypatch):
+    _, support, buyer = clients
+    public_id = publish_document(support, "公开驿站代收说明", "驿站代收时请凭取件码领取。", "buyer_public")
+    publish_document(support, "内部驿站代收规范", "驿站代收时要读内部标记。", "support_internal")
+    style = "把客服指引写成两句短句。"
+    version = publish_style(support, BUYER_SCENE, style)
+    observed = {}
+    monkeypatch.setattr(service, "build_model", lambda key: FakeBuyerModel(observed=observed))
+    result = buyer.post("/api/assistant/messages", json={"message": "驿站代收是什么意思？"})
+    assert result.status_code == 200
+    answer = result.json()
+    assert answer["tools"] == ["search_logistics_faq"]
+    assert [item["document_id"] for item in answer["sources"]] == [public_id]
+    assert "请凭取件码领取" in answer["answer"] and "内部标记" not in answer["answer"]
+    assert style in observed["system"] and "先通过业务工具核实事实" in observed["system"]
+    context = read_context(support, answer["investigation_id"])
+    assert context["prompt_version"] == version and context["knowledge_status"] == "matched"
+    assert context["sources"] == answer["sources"]
+    missing = buyer.post("/api/assistant/messages", json={"message": "皇冠会员积分"}).json()
+    assert missing["sources"] == []
+    assert read_context(support, missing["investigation_id"])["knowledge_status"] == "no_match"
+
+    tracking = buyer.post("/api/orders/PE-1001/messages", json={"message": "这单物流到哪了？"}).json()
+    assert tracking["tools"] == ["query_tracking"]
+    assert "search_logistics_faq" not in observed["tools"]
+    assert json.loads(tracking["answer"])["记录"][0]["节点"] == "城南分拨中心"
+    assert tracking["sources"] == []
+    assert read_context(support, tracking["investigation_id"])["knowledge_status"] == "not_run"
+
+
+def test_knowledge_failure_preserves_draft_generation_and_marks_trace(clients, monkeypatch):
+    app, support, _ = clients
+    ticket_id, _, _, _ = add_ticket(app)
+
+    def unavailable(*_):
+        raise OperationalError("fts", {}, RuntimeError("unavailable"))
+
+    def invoke(messages):
+        assert json.loads(messages[1][1])["通用处理资料"] == []
+        return SimpleNamespace(text="现有结果需要复核。")
+
+    monkeypatch.setattr(knowledge, "retrieve_chunks", unavailable)
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    result = support.post(f"/api/support/tickets/{ticket_id}/assistant", json={"message": "驿站代收怎么回复？"})
+    assert result.status_code == 200
+    assert result.json()["sources"] == []
+    assert read_context(support, result.json()["investigation_id"])["knowledge_status"] == "unavailable"
+
+
+def test_context_migration_preserves_old_investigations(tmp_path):
+    path = tmp_path / "before-context.db"
+    with TestClient(create_app(path)) as app:
+        sign_in(app, "support01")
+        add_ticket(app.app)
+        token = app.cookies.get(COOKIE_NAME)
+        with app.app.state.sessions() as db:
+            db.connection().exec_driver_sql("DROP TABLE ai_run_context")
+            db.execute(revisions.delete().where(revisions.c.revision == ASSISTANT_CONTEXT_REVISION))
+            db.commit()
+    with TestClient(create_app(path)) as app:
+        app.cookies.set(COOKIE_NAME, token)
+        assert read_context(app, LEGACY_RUN) is None
+        with app.app.state.sessions() as db:
+            assert db.execute(text("SELECT count(*) FROM ai_run_context")).scalar_one() == 0

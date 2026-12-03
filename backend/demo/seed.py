@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.models import Account
 from app.auth.service import hash_password
+from app.logistics.signature import SignatureEvidence
 from app.orders.models import Order
 from demo.tracking import seed_tracking
 
@@ -35,4 +36,15 @@ def seed_demo(db: Session) -> None:
             carrier="回音速递（模拟）", tracking_number=waybill,
         ).on_conflict_do_nothing())
     seed_tracking(db)
+    # PE-1001 的代收扫描没有对应入库回执，PE-1002 有。二者可演示不同调查结果。
+    evidence = (
+        ("PE-1002", 4, "station_intake", "ST-5311-04", "星河驿站", "该运单已入库，驿站状态为待取件。"),
+        ("PE-1002", 5, "pickup", "ST-5311-05", "星河驿站", "该运单有取件登记。"),
+        ("PE-2001", 5, "pickup", "ST-6102-05", "星河驿站", "该运单有取件登记，暂无可核对取件人身份的凭证。"),
+    )
+    for number, sequence, kind, evidence_id, location, summary in evidence:
+        db.execute(insert(SignatureEvidence).values(
+            order_number=number, scan_sequence=sequence, kind=kind,
+            evidence_id=evidence_id, location=location, summary=summary,
+        ).on_conflict_do_nothing())
     db.commit()

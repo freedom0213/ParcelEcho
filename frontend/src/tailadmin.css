@@ -1,0 +1,27 @@
+/* Light tokens from TailAdmin Vue, MIT. No Preflight reset. */
+@import "tailwindcss/theme.css";
+@import "tw-animate-css";
+@import "tailwindcss/utilities.css" source(none);
+@source "./components/tailadmin/ui";
+@source "./views/support";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-200: #c2d6ff;
+  --color-brand-400: #7592ff;
+  --color-brand-500: #465fff;
+  --color-brand-600: #3641f5;
+  --color-brand-800: #252dae;
+  --color-gray-50: #f9fafb;
+  --color-gray-100: #f2f4f7;
+  --color-gray-200: #e4e7ec;
+  --color-gray-300: #d0d5dd;
+  --color-gray-400: #98a2b3;
+  --color-gray-500: #667085;
+  --color-gray-600: #475467;
+  --color-gray-700: #344054;
+  --color-gray-800: #1d2939;
+  --color-gray-900: #101828;
+  --shadow-theme-xs: 0 1px 2px 0 rgb(16 24 40 / 5%);
+  --shadow-theme-lg: 0 12px 16px -4px rgb(16 24 40 / 8%), 0 4px 6px -2px rgb(16 24 40 / 3%);
+}

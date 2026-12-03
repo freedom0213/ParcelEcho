@@ -24,13 +24,16 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def login(db: Session, username: str, password: str, old_token: str | None) -> tuple[Account, str]:
+def login(db: Session, username: str, password: str, old_token: str | None,
+          *, expected_role: str | None = None) -> tuple[Account, str]:
     """校验密码、轮换当前浏览器凭证，并返回已验证身份。"""
     user = repository.find_account(db, username)
     if user is None or not hmac.compare_digest(
         hash_password(password, user.password_hash.split(":")[0]), user.password_hash
     ):
         raise HTTPException(401, "账号或密码错误")
+    if expected_role is not None and user.role != expected_role:
+        raise HTTPException(403, "当前账号不适用于此登录入口")
     now = int(time.time())
     token = secrets.token_urlsafe(32)
     if old_token:

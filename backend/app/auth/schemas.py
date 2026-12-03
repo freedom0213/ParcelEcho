@@ -8,6 +8,7 @@ class LoginInput(BaseModel):
 
     username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=256)
+    expected_role: Literal["buyer", "support"] | None = None
 
 
 class AccountInfo(BaseModel):
@@ -17,3 +18,7 @@ class AccountInfo(BaseModel):
     username: str
     display_name: str
     role: Literal["buyer", "support"]
+
+
+class SessionInfo(AccountInfo):
+    can_manage_configuration: bool

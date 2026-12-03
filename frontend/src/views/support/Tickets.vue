@@ -1,16 +1,79 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { api, type Ticket } from '../../api/client'
+import { computed, nextTick, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import Button from '../../components/tailadmin/ui/button/Button.vue'
+import TicketTable from './TicketTable.vue'
+import { ticketStatuses, useTicketQueue } from './ticketQueue'
 
-const tickets = ref<Ticket[] | null>(null)
-const error = ref('')
-onMounted(async () => {
-  try { tickets.value = await api<Ticket[]>('/support/tickets') }
-  catch (e) { error.value = e instanceof Error ? e.message : '读取失败' }
+const route = useRoute()
+const router = useRouter()
+const { tickets, loading, error, load } = useTicketQueue()
+const query = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
+const status = computed(() => typeof route.query.status === 'string' ? route.query.status : '')
+const search = ref(query.value)
+const filters = computed(() => Array.from(new Set([
+  '待处理', ...ticketStatuses.map(item => item.label), ...tickets.value.map(ticket => ticket.status),
+])))
+const matching = computed(() => {
+  const needle = query.value.trim().toLowerCase().replace(/^#/, '')
+  return tickets.value.filter(ticket => {
+    const matchesStatus = status.value === '待处理'
+      ? ['待核实', '核实中'].includes(ticket.status)
+      : !status.value || ticket.status === status.value
+    return matchesStatus && (!needle || String(ticket.id).includes(needle) || ticket.order_number.toLowerCase().includes(needle))
+  })
+})
+
+function updateFilters(nextStatus: string, nextQuery: string) {
+  return router.replace({ query: { status: nextStatus || undefined, q: nextQuery.trim() || undefined } })
+}
+
+watch(query, value => { search.value = value })
+watch(loading, async busy => {
+  const position = window.history.state?.ticketListScroll
+  if (busy || error.value || typeof position !== 'number') return
+  window.history.replaceState({ ...window.history.state, ticketListScroll: undefined }, '')
+  await nextTick()
+  window.scrollTo({ top: position })
+})
+onBeforeRouteLeave(() => {
+  window.history.replaceState({ ...window.history.state, ticketListScroll: window.scrollY }, '')
 })
 </script>
-<template><div class="page"><small class="muted">客服管理端</small><h1>工单管理</h1><section class="panel">
-  <p v-if="error" role="alert">{{ error }}</p><p v-else-if="!tickets">正在加载…</p>
-  <p v-else-if="!tickets.length">暂无工单</p>
-  <ul v-else><li v-for="t in tickets" :key="t.id">{{ t.order_number }} · {{ t.status }}</li></ul>
-</section></div></template>
+
+<template>
+  <div class="support-page">
+    <header class="support-page-head">
+      <h1>工单管理</h1>
+      <Button variant="outline" :disabled="loading" @click="load">刷新列表</Button>
+    </header>
+    <section class="support-card support-queue" aria-label="工单列表">
+      <div class="support-table-tools">
+        <div class="support-filters" role="group" aria-label="按状态筛选">
+          <Button v-for="filter in ['', ...filters]" :key="filter" size="sm"
+            :variant="status === filter ? 'default' : 'outline'" :aria-pressed="status === filter"
+            @click="updateFilters(filter, query)">{{ filter || '全部' }}</Button>
+        </div>
+      </div>
+      <div class="support-table-tools support-query-row">
+        <form class="support-search" @submit.prevent="updateFilters(status, search)">
+          <input v-model="search" type="search" aria-label="工单号或订单号" placeholder="搜索工单号或订单号"
+            @search="search === '' && updateFilters(status, '')">
+          <Button type="submit" variant="outline">搜索</Button>
+        </form>
+        <p v-if="!loading && !error" class="support-table-count" aria-live="polite">
+          {{ matching.length }} / {{ tickets.length }} 张工单
+        </p>
+      </div>
+      <p v-if="loading" class="support-message" role="status">正在加载工单…</p>
+      <p v-else-if="error" class="support-message error" role="alert">{{ error }}</p>
+      <template v-else>
+        <TicketTable v-if="matching.length" :tickets="matching" />
+        <div v-else class="support-message">
+          <p>{{ status || query ? '没有匹配的工单。' : '目前还没有工单。' }}</p>
+          <Button v-if="status || query" variant="outline" @click="updateFilters('', '')">清除筛选</Button>
+        </div>
+      </template>
+    </section>
+  </div>
+</template>

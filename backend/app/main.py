@@ -7,10 +7,14 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistant.router import router as assistant_router
 from app.auth.router import router as auth_router
-from app.core.database import Base
+from app.core.migrations import initialize_schema
+from app.knowledge.router import router as knowledge_router
+from app.logistics.amap import router as map_router
 from app.logistics.router import router as logistics_router
 from app.orders.router import router as orders_router
+from app.prompts.router import router as prompts_router
 from app.tickets.router import router as tickets_router
 from demo.seed import seed_demo
 
@@ -25,7 +29,7 @@ def create_app(db_file: Path = BACKEND / "data" / "parcel.db") -> FastAPI:
         db_file.parent.mkdir(parents=True, exist_ok=True)
         engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
         try:
-            Base.metadata.create_all(engine)
+            initialize_schema(engine)
             app.state.sessions = sessionmaker(engine, expire_on_commit=False)
             with Session(engine) as db:
                 seed_demo(db)
@@ -35,9 +39,13 @@ def create_app(db_file: Path = BACKEND / "data" / "parcel.db") -> FastAPI:
 
     app = FastAPI(title="件有回音", lifespan=lifespan)
     app.include_router(auth_router)
+    app.include_router(assistant_router)
     app.include_router(orders_router)
     app.include_router(logistics_router)
+    app.include_router(map_router)
     app.include_router(tickets_router)
+    app.include_router(knowledge_router)
+    app.include_router(prompts_router)
 
     @app.middleware("http")
     async def private_responses(request: Request, call_next):

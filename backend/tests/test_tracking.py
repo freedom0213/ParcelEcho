@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from app.main import create_app
+from app.logistics import amap
 from demo.seed import DEMO_PASSWORD
 from demo.tracking import apply_demo
 
@@ -43,6 +44,7 @@ def test_upgrade_advance_reset_and_restart(tmp_path):
         latest = advanced["events"][0]
         assert latest["location"] == "东桥配送站"
         assert (latest["map_x"], latest["map_y"]) == (258, 101)
+        assert latest["coordinates"] == [120.199, 30.249]
         assert advanced["events"][1:] == initial["events"]
         assert client.get("/api/orders").json()[0]["status"] == latest["status"] == "派送中"
         assert client.get("/api/orders/PE-1002/tracking").json() == other
@@ -67,3 +69,30 @@ def test_tracking_access(tmp_path):
         assert client.get(url).json() == client.get("/api/orders/UNKNOWN/tracking").json()
         sign_in(client, "support01")
         assert client.get(url).status_code == 403
+
+
+def test_map_configuration_and_proxy(tmp_path, monkeypatch):
+    """浏览器只获得 Web Key，代理固定向高德转发并保留后端安全密钥。"""
+    import httpx
+
+    monkeypatch.setattr(amap, "LOCAL_CONFIG", tmp_path / ".env.amap")
+    monkeypatch.setenv("AMAP_WEB_KEY", "test-public-key")
+    monkeypatch.delenv("AMAP_SECURITY_CODE", raising=False)
+    with TestClient(create_app(tmp_path / "map.db")) as client:
+        assert client.get("/api/maps/config").status_code == 401
+        sign_in(client, "buyer01")
+        assert client.get("/api/maps/config").json() == {"key": None}
+        amap.LOCAL_CONFIG.write_text('{"AMAP_SECURITY_CODE": "test-private-code"}', encoding="utf-8")
+        assert client.get("/api/maps/config").json() == {"key": "test-public-key"}
+        monkeypatch.setenv("AMAP_SECURITY_CODE", "test-private-code")
+        assert client.get("/api/maps/config").json() == {"key": "test-public-key"}
+
+        def upstream(url, *, params, timeout):
+            assert url == "https://restapi.amap.com/v3/example"
+            assert dict(params) == {"key": "test-public-key", "jscode": "test-private-code"}
+            return httpx.Response(200, json={"status": "1"})
+
+        monkeypatch.setattr(httpx, "get", upstream)
+        response = client.get("/_AMapService/v3/example?jscode=overridden")
+        assert response.json() == {"status": "1"}
+        assert client.get("/_AMapService/v3/example?key=other").status_code == 403

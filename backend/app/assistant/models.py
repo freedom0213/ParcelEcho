@@ -1,0 +1,44 @@
+from sqlalchemy import JSON, ForeignKey, ForeignKeyConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class InvestigationRun(Base):
+    """保留一次问答的操作摘要，供管理端追查调用路径。"""
+
+    __tablename__ = "investigation_runs"
+    number: Mapped[str] = mapped_column(primary_key=True)
+    started_at: Mapped[str] = mapped_column(index=True)
+    order_number: Mapped[str | None]
+    status: Mapped[str]
+    elapsed_ms: Mapped[int]
+    steps: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class InvestigationHandoff(Base):
+    """需要人工核实的单订单调查及其授权归属。"""
+
+    __tablename__ = "investigation_handoffs"
+    number: Mapped[str] = mapped_column(ForeignKey("investigation_runs.number"), primary_key=True)
+    buyer_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    order_number: Mapped[str] = mapped_column(ForeignKey("orders.number"))
+    question: Mapped[str]
+    evidence: Mapped[dict] = mapped_column(JSON)
+
+
+class AssistantRunContext(Base):
+    """一次问答采用的 Prompt 和送给模型的知识来源。"""
+
+    __tablename__ = "ai_run_context"
+    __table_args__ = (
+        ForeignKeyConstraint(["prompt_key", "prompt_version"], ["prompt_versions.template_key", "prompt_versions.version"]),
+    )
+
+    number: Mapped[str] = mapped_column(ForeignKey("investigation_runs.number"), primary_key=True)
+    prompt_key: Mapped[str]
+    prompt_version: Mapped[int]
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey("tickets.id"))
+    knowledge_status: Mapped[str]
+    knowledge_elapsed_ms: Mapped[int]
+    sources: Mapped[list[dict]] = mapped_column(JSON)

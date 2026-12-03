@@ -6,7 +6,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; } button,input { font: inherit; }
 button,a { cursor: pointer; } a { color: var(--green); }
-button { color: var(--green); border: 1px solid var(--line); border-radius: 8px; background: white; padding: 7px 12px; }
+button:where(:not([data-slot='button'])) { color: var(--green); border: 1px solid var(--line); border-radius: 8px; background: white; padding: 7px 12px; }
 button:disabled,input:disabled { cursor: default; }
 :focus-visible { outline: 3px solid #42916c; outline-offset: 2px; }
 h1 { font-size: clamp(28px,4vw,40px); margin: 8px 0 22px; line-height: 1.25; letter-spacing: -.04em; }
@@ -30,7 +30,11 @@ nav { display:grid; gap:4px; }
 nav a { text-decoration:none; color:#344f40; padding:10px 14px; border-radius:8px; }
 nav a.current { background:#d6e6d8; font-weight:700; }
 .identity { margin-top:auto; border-top:1px solid var(--line); padding:16px 8px 0; }
-.textbtn { margin-top:10px; padding:4px 0; background:transparent; border:0; }
+.textbtn { margin-top:10px; }
+.desktop .side nav a { border:1px solid #d9e1d6; }
+.content a:not(.order), .content details > summary { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line);
+  border-radius:8px; background:white; color:var(--green); padding:6px 10px; text-decoration:none; cursor:pointer; }
+.content a:not(.order):hover, .content details > summary:hover { background:#eff5ed; }
 .content { min-width:0; } .page { max-width:1050px; padding:clamp(24px,6vw,72px); margin:auto; }
 .assist,.panel,.orders { border:1px solid var(--line); border-radius:14px; background:#fffefa; }
 .assist,.panel { padding:22px; margin:22px 0; } .assist { background:#eaf2e3; }

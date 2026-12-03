@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 
-export interface User { username: string; display_name: string; role: 'buyer' | 'support' }
+export interface User { username: string; display_name: string; role: 'buyer' | 'support'; can_manage_configuration?: boolean }
 export interface Order { number: string; product: string; ordered_on: string; total_cents: number; status: string }
 export interface Detail extends Order { specification: string; quantity: number; carrier: string; tracking_number: string }
 export interface TrackingEvent {
@@ -12,9 +12,25 @@ export interface TrackingEvent {
   description: string
   map_x: number | null
   map_y: number | null
+  coordinates: [number, number] | null
 }
 export interface TrackingView { order: Detail; events: TrackingEvent[] }
 export interface Ticket { id: number; order_number: string; status: string }
+export interface TicketEvent { id: number; kind: string; text: string; occurred_at: string; source_report_id?: number | null }
+export interface BuyerTicket extends Ticket { events: TicketEvent[] }
+export interface SupportTicket extends BuyerTicket {
+  investigation_id: string | null
+  question: string | null
+  evidence: {
+    运单号: string
+    签收?: Pick<TrackingEvent, 'sequence' | 'status' | 'location' | 'occurred_at'>
+    凭证?: { 材料编号: string; 说明: string }[]
+    待核实: string
+  } | null
+}
+export function ticketTime(value: string) {
+  return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+}
 export const account = ref<User | null>(null)
 
 export class ApiError extends Error {
@@ -23,19 +39,21 @@ export class ApiError extends Error {
 
 /** API 使用同源登录 Cookie，服务端负责判断实际访问权限。 */
 export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch('/api' + path, body === undefined ? {} : {
+  const response = await fetch('/api' + path, body === undefined ? {} : body instanceof FormData ? { method: 'POST', body } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}))
     if (response.status === 401 && path !== '/auth/login') {
       account.value = null
-      if (path !== '/auth/me') window.location.replace('/login')
+      if (path !== '/auth/me') window.location.replace(
+        window.location.pathname.startsWith('/manage/') ? '/manage/login' : '/login',
+      )
     }
     throw new ApiError(response.status, typeof payload.detail === 'string' ? payload.detail : '请求失败，请重试')
   }
   return response.status === 204 ? undefined as T : response.json()
 }
 
-export function home(user: User) { return user.role === 'buyer' ? '/buyer/home' : '/manage/tickets' }
+export function home(user: User) { return user.role === 'buyer' ? '/buyer/home' : '/manage/about' }
 export function money(cents: number) { return '¥' + (cents / 100).toFixed(2) }
