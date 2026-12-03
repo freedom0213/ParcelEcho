@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.auth.models import Account
 from app.auth.service import hash_password
 from app.orders.models import Order
+from demo.tracking import seed_tracking
 
 DEMO_PASSWORD = "ParcelDemo123"
 ACCOUNTS = [
@@ -33,4 +34,5 @@ def seed_demo(db: Session) -> None:
             quantity=qty, total_cents=cents, ordered_on=date, status=status,
             carrier="回音速递（模拟）", tracking_number=waybill,
         ).on_conflict_do_nothing())
+    seed_tracking(db)
     db.commit()

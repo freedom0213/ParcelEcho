@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.router import router as auth_router
 from app.core.database import Base
+from app.logistics.router import router as logistics_router
 from app.orders.router import router as orders_router
 from app.tickets.router import router as tickets_router
 from demo.seed import seed_demo
@@ -35,6 +36,7 @@ def create_app(db_file: Path = BACKEND / "data" / "parcel.db") -> FastAPI:
     app = FastAPI(title="件有回音", lifespan=lifespan)
     app.include_router(auth_router)
     app.include_router(orders_router)
+    app.include_router(logistics_router)
     app.include_router(tickets_router)
 
     @app.middleware("http")

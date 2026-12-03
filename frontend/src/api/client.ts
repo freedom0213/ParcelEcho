@@ -3,6 +3,17 @@ import { ref } from 'vue'
 export interface User { username: string; display_name: string; role: 'buyer' | 'support' }
 export interface Order { number: string; product: string; ordered_on: string; total_cents: number; status: string }
 export interface Detail extends Order { specification: string; quantity: number; carrier: string; tracking_number: string }
+export interface TrackingEvent {
+  sequence: number
+  occurred_at: string
+  status: string
+  location: string
+  source: string
+  description: string
+  map_x: number | null
+  map_y: number | null
+}
+export interface TrackingView { order: Detail; events: TrackingEvent[] }
 export interface Ticket { id: number; order_number: string; status: string }
 export const account = ref<User | null>(null)
 

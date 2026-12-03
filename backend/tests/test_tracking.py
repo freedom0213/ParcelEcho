@@ -1,0 +1,69 @@
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from app.main import create_app
+from demo.seed import DEMO_PASSWORD
+from demo.tracking import apply_demo
+
+
+def sign_in(client, name):
+    assert client.post("/api/auth/login", json={"username": name, "password": DEMO_PASSWORD}).is_success
+
+
+def change(path, action):
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        with Session(engine) as db, db.begin():
+            return apply_demo(db, "PE-1001", action)
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_advance_reset_and_restart(tmp_path):
+    """模拟第一阶段已有订单，新表自动补齐，重启不重复增加节点。"""
+    path = tmp_path / "demo.db"
+    url = "/api/orders/PE-1001/tracking"
+    with TestClient(create_app(path)):
+        pass
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE tracking_events"))
+    engine.dispose()
+    with TestClient(create_app(path)) as client:
+        sign_in(client, "buyer01")
+        initial = client.get(url).json()
+        assert [(e["sequence"], e["location"]) for e in initial["events"]] == [
+            (2, "城南分拨中心"), (1, "西岸揽收点")]
+        other = client.get("/api/orders/PE-1002/tracking").json()
+        change(path, "advance")
+        advanced = client.get(url).json()
+        latest = advanced["events"][0]
+        assert latest["location"] == "东桥配送站"
+        assert (latest["map_x"], latest["map_y"]) == (258, 101)
+        assert advanced["events"][1:] == initial["events"]
+        assert client.get("/api/orders").json()[0]["status"] == latest["status"] == "派送中"
+        assert client.get("/api/orders/PE-1002/tracking").json() == other
+    with TestClient(create_app(path)) as client:
+        sign_in(client, "buyer01")
+        assert client.get(url).json() == advanced
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: change(path, "advance"), range(2)))
+        assert "最终节点" in change(path, "advance")
+        assert [e["sequence"] for e in client.get(url).json()["events"]] == [5, 4, 3, 2, 1]
+        change(path, "reset")
+        assert client.get(url).json() == initial
+
+
+def test_tracking_access(tmp_path):
+    """物流接口执行与订单详情相同的身份和归属校验。"""
+    url = "/api/orders/PE-1001/tracking"
+    with TestClient(create_app(tmp_path / "access.db")) as client:
+        assert client.get(url).status_code == 401
+        sign_in(client, "buyer02")
+        assert client.get(url).status_code == 404
+        assert client.get(url).json() == client.get("/api/orders/UNKNOWN/tracking").json()
+        sign_in(client, "support01")
+        assert client.get(url).status_code == 403
