@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.models import Account  # noqa: F401 注册订单外键依赖的表
 from app.logistics.models import TrackingEvent
+from app.logistics.scenarios import DOOR_DELIVERIES, ROUTES, TRANSFER_TIMES, shipment_stage
 from app.orders.models import Order
 
 
@@ -20,30 +21,65 @@ STEPS = (
     (1530, "已签收", "星河驿站", "驿站取件记录", "该运单已有一条演示取件记录。", 343, 58),
 )
 
-INITIAL_COUNTS = {"PE-1001": 2, "PE-1002": 4, "PE-2001": 5}
+INITIAL_COUNTS = {"PE-1001": 2, "PE-1002": 4, "PE-1003": 2, "PE-1004": 5, "PE-1005": 2, "PE-2001": 5}
 DATABASE = Path(__file__).resolve().parents[1] / "data" / "parcel.db"
 
 
 def append_step(db: Session, order: Order, step: int) -> None:
     """写入一个场景节点，同时更新订单列表使用的状态快照。"""
     minutes, status, location, source, description, x, y = STEPS[step - 1]
+    route = ROUTES.get(order.number, ())
+    location = next((name for sequence, name, _ in route if sequence == min(step, 4)), location)
+    if order.number in DOOR_DELIVERIES and step == 5:
+        source, description = "上门签收记录", "包裹已直接送达并完成签收。"
+    if step == 3:
+        fill_transfers(db, order)
+    write_event(db, order, step, minutes, status, location, source, description, x, y)
+    order.status = shipment_stage(status)
+
+
+def write_event(db, order, sequence, minutes, status, location, source, description, x=None, y=None):
     start = datetime.fromisoformat(order.ordered_on).replace(
         hour=16, minute=40, tzinfo=timezone(timedelta(hours=8))
     )
-    db.add(TrackingEvent(order_number=order.number, sequence=step,
+    db.add(TrackingEvent(order_number=order.number, sequence=sequence,
                          occurred_at=(start + timedelta(minutes=minutes)).isoformat(timespec="minutes"),
                          status=status, location=location, source=source,
                          description=description, map_x=x, map_y=y))
-    order.status = status
+
+
+def fill_transfers(db: Session, order: Order, *, first_only: bool = False) -> None:
+    for sequence, location, _ in ROUTES.get(order.number, ()):
+        if sequence not in TRANSFER_TIMES or (first_only and sequence != 21):
+            continue
+        if db.get(TrackingEvent, (order.number, sequence)) is None:
+            exceptional = order.number == "PE-1005" and sequence == 21
+            write_event(db, order, sequence, TRANSFER_TIMES[sequence],
+                        "运输异常" if exceptional else "运输中", location, "转运扫描",
+                        "转运延误，后续线路等待恢复。" if exceptional else "包裹到达转运中心，等待下一段运输。")
 
 
 def seed_tracking(db: Session) -> None:
     """首次启动或从第一阶段升级时补齐轨迹；已有进度继续保留。"""
     for number, count in INITIAL_COUNTS.items():
+        order = db.get(Order, number)
         if db.get(TrackingEvent, (number, 1)) is None:
-            order = db.get(Order, number)
-            for step in range(1, count + 1):
-                append_step(db, order, step)
+            seed_order(db, order, count)
+        if db.get(TrackingEvent, (number, 3)) is not None:
+            fill_transfers(db, order)
+        elif number == "PE-1003":
+            fill_transfers(db, order, first_only=True)
+        order.status = shipment_stage(order.status)
+
+
+def seed_order(db: Session, order: Order, count: int) -> None:
+    for step in range(1, count + 1):
+        if step != 4 or order.number not in DOOR_DELIVERIES:
+            append_step(db, order, step)
+    if order.number in {"PE-1003", "PE-1005"} and count == 2:
+        fill_transfers(db, order, first_only=True)
+        if order.number == "PE-1005":
+            order.status = "运输异常"
 
 
 def apply_demo(db: Session, number: str, action: str) -> str:
@@ -54,15 +90,14 @@ def apply_demo(db: Session, number: str, action: str) -> str:
         raise ValueError("请先启动服务以加载演示订单")
     if action == "reset":
         db.execute(delete(TrackingEvent).where(TrackingEvent.order_number == number))
-        for step in range(1, INITIAL_COUNTS[number] + 1):
-            append_step(db, order, step)
+        seed_order(db, order, INITIAL_COUNTS[number])
     elif action == "advance":
         last = db.scalar(select(func.max(TrackingEvent.sequence)).where(
-            TrackingEvent.order_number == number
+            TrackingEvent.order_number == number, TrackingEvent.sequence <= len(STEPS)
         )) or 0
         if last == len(STEPS):
             return f"{number} 已到最终节点，无新增事件"
-        append_step(db, order, last + 1)
+        append_step(db, order, 5 if last == 3 and number in DOOR_DELIVERIES else last + 1)
     else:
         raise ValueError("未知操作")
     return f"{number} · {order.status}"

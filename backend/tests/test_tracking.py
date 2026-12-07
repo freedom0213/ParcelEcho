@@ -37,15 +37,30 @@ def test_upgrade_advance_reset_and_restart(tmp_path):
         sign_in(client, "buyer01")
         initial = client.get(url).json()
         assert [(e["sequence"], e["location"]) for e in initial["events"]] == [
-            (2, "城南分拨中心"), (1, "西岸揽收点")]
+            (2, "上海青浦转运中心（模拟）"), (1, "上海浦东发货仓（模拟）")]
         other = client.get("/api/orders/PE-1002/tracking").json()
+        assert initial["delivery"]["destination"] == other["delivery"]["destination"]
+        assert initial["delivery"]["destination_is_approximate"]
+        assert other["events"][0]["coordinates"] == other["delivery"]["destination_coordinates"]
+        assert other["order"]["status"] == "待取件" and other["events"][0]["status"] == "驿站代收"
+        assert other["delivery_mode"] == "station" and not other["remaining_nodes"]
+        assert initial["remaining_nodes"][0]["location"] == "苏州转运中心（模拟）"
+        moving = client.get("/api/orders/PE-1003/tracking").json()
+        assert moving["events"][0]["location"] == "许昌转运中心（模拟）"
+        assert moving["remaining_nodes"][0]["location"] == "漯河转运中心（模拟）"
+        door = client.get("/api/orders/PE-1004/tracking").json()
+        assert door["delivery_mode"] == "door" and door["order"]["status"] == "已签收"
+        assert all(event["status"] != "驿站代收" for event in door["events"])
+        delayed = client.get("/api/orders/PE-1005/tracking").json()
+        assert delayed["order"]["status"] == "运输异常" and delayed["remaining_nodes"]
         change(path, "advance")
         advanced = client.get(url).json()
         latest = advanced["events"][0]
-        assert latest["location"] == "东桥配送站"
+        assert latest["location"] == "罗山江淮配送点（模拟）"
         assert (latest["map_x"], latest["map_y"]) == (258, 101)
-        assert latest["coordinates"] == [120.199, 30.249]
-        assert advanced["events"][1:] == initial["events"]
+        assert latest["coordinates"] == [114.454, 32.207]
+        assert [event["sequence"] for event in advanced["events"]] == [3, 23, 22, 21, 2, 1]
+        assert advanced["events"][-2:] == initial["events"]
         assert client.get("/api/orders").json()[0]["status"] == latest["status"] == "派送中"
         assert client.get("/api/orders/PE-1002/tracking").json() == other
     with TestClient(create_app(path)) as client:
@@ -54,7 +69,7 @@ def test_upgrade_advance_reset_and_restart(tmp_path):
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(lambda _: change(path, "advance"), range(2)))
         assert "最终节点" in change(path, "advance")
-        assert [e["sequence"] for e in client.get(url).json()["events"]] == [5, 4, 3, 2, 1]
+        assert [e["sequence"] for e in client.get(url).json()["events"]] == [5, 4, 3, 23, 22, 21, 2, 1]
         change(path, "reset")
         assert client.get(url).json() == initial
 

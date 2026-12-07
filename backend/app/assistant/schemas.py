@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.knowledge.schemas import KnowledgeSource
 
@@ -19,6 +19,53 @@ class ChatRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=8)
 
 
+class PublicActivity(BaseModel):
+    id: int
+    label: str
+    status: Literal["running", "done", "failed"]
+
+
+class LookupOrder(BaseModel):
+    number: str
+    product: str
+
+
+class LookupScan(BaseModel):
+    occurred_at: str
+    location: str
+    status: str
+    description: str = ""
+
+
+class LookupParcel(LookupOrder):
+    tracking_number: str
+    status: str
+    scans: list[LookupScan]
+
+
+class LookupSignature(BaseModel):
+    order_number: str
+    scan: LookupScan
+    evidence: list[str]
+    pending: str | None = None
+    station_scan: bool | None = None
+    station_intake: bool | None = None
+    pickup_record: bool | None = None
+    door_proof: bool | None = None
+
+
+class QueryContext(BaseModel):
+    default_order: LookupOrder | None = None
+    queried_orders: list[LookupOrder] = Field(default_factory=list)
+
+
+class HandoffPreview(BaseModel):
+    order: LookupOrder
+    tracking_number: str
+    issue_type: str
+    summary: str
+
+
 class ChatReply(BaseModel):
     """展示答案和本轮实际调用的业务工具。"""
 
@@ -27,6 +74,45 @@ class ChatReply(BaseModel):
     investigation_id: str
     handoff_order: str | None = None
     sources: list[KnowledgeSource] = Field(default_factory=list)
+    orders: list[LookupOrder] = Field(default_factory=list)
+    parcels: list[LookupParcel] = Field(default_factory=list)
+    signatures: list[LookupSignature] = Field(default_factory=list)
+    activity: list[PublicActivity] = Field(default_factory=list)
+    query_context: QueryContext | None = None
+    handoff_preview: HandoffPreview | None = None
+
+
+class ConversationStart(BaseModel):
+    order_number: str | None = Field(default=None, max_length=128)
+
+
+class ConversationUpdate(ConversationStart):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
+
+
+class ConversationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    order_number: str | None
+    title: str
+    revision: int
+    updated_at: str
+
+
+class ConversationExchange(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    question: str
+    reply: ChatReply
+
+
+class ConversationDetail(ConversationSummary):
+    exchanges: list[ConversationExchange]
+    ticket_ids: dict[str, int]
+
+
+class ConversationMessage(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
+    revision: int = Field(ge=0)
 
 
 class TicketAssistantRequest(BaseModel):

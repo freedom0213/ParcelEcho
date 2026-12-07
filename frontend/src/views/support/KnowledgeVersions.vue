@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, ticketTime } from '../../api/client'
@@ -6,7 +7,7 @@ import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TableCell from '../../components/tailadmin/ui/table/TableCell.vue'
 import ResourceTable from './ResourceTable.vue'
 import SupportDialog from './SupportDialog.vue'
-import { audienceName, canManage, documents, library, useRequest, type DocVersion, type KnowledgeDoc } from './knowledge'
+import { audienceName, documents, library, useRequest, type DocVersion, type KnowledgeDoc } from './knowledge'
 const props = defineProps<{ id: string }>()
 const path = documents + '/' + props.id
 const doc = ref<KnowledgeDoc>()
@@ -21,9 +22,10 @@ async function archive() {
 </script>
 <template>
   <article class="support-page">
+    <KnowledgeBreadcrumbs current="版本与切分" />
     <header class="support-page-head"><div><h1>{{ doc?.title || '文档版本' }}</h1><p v-if="doc">{{ audienceName(doc.audience) }} · {{ doc.archived_at ? '已下架' : doc.active_version ? '生效版本 v' + doc.active_version : '尚未发布' }}</p></div>
-      <div class="support-actions"><Button :as="RouterLink" :to="library" variant="outline">返回目录</Button>
-        <template v-if="doc && canManage && !doc.archived_at"><Button variant="outline" @click="confirmArchive = true">下架文档</Button><Button :as="RouterLink" :to="library + '/' + id + '/import'">导入新版本</Button></template>
+      <div class="support-actions">
+        <template v-if="doc && !doc.archived_at"><Button variant="outline" @click="confirmArchive = true">下架文档</Button><Button :as="RouterLink" :to="library + '/' + id + '/import'">导入新版本</Button></template>
       </div>
     </header>
     <p v-if="error && !confirmArchive" class="error" role="alert">{{ error }} <Button variant="outline" @click="load">刷新</Button></p>

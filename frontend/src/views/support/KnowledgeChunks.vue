@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
 import { nextTick, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { api } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
-import { canManage, documents, library, pageSize, useRequest, type Chunk, type KnowledgeDoc } from './knowledge'
+import { documents, pageSize, useRequest, type Chunk, type KnowledgeDoc } from './knowledge'
 const props = defineProps<{ id: string; version: string }>()
 const route = useRoute()
 const path = documents + '/' + props.id
@@ -33,9 +34,10 @@ function publish() {
 </script>
 <template>
   <article class="support-page">
-    <header class="support-page-head"><div><h1>切分预览</h1><p v-if="doc">{{ doc.title }} · v{{ version }} · 共 {{ total }} 个片段</p></div>
-      <div class="support-actions"><Button :as="RouterLink" variant="outline" :to="library + '/' + id">返回版本记录</Button>
-        <Button v-if="doc && canManage && !doc.archived_at" :disabled="busy || doc.active_version === Number(version)" @click="publish">{{ doc.active_version === Number(version) ? '当前生效版本' : '发布此版本' }}</Button>
+    <KnowledgeBreadcrumbs current="预览切分" :document-id="id" />
+    <header class="support-page-head"><div><h1>预览切分</h1><p v-if="doc">{{ doc.title }} · v{{ version }} · 共 {{ total }} 个片段</p></div>
+      <div class="support-actions">
+        <Button v-if="doc && !doc.archived_at" :disabled="busy || doc.active_version === Number(version)" @click="publish">{{ doc.active_version === Number(version) ? '当前生效版本' : '发布此版本' }}</Button>
       </div>
     </header>
     <p v-if="error" role="alert" class="error">{{ error }} <Button variant="outline" @click="load(page)">刷新预览</Button></p>

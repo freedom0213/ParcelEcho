@@ -86,8 +86,10 @@ onUnmounted(() => {
     <div class="map-frame">
       <div ref="container" class="map-canvas" aria-label="高德物流路线地图"></div>
       <div v-if="message" class="map-message" role="status">
-        <p>{{ message }}</p>
-        <button v-if="!loading" type="button" @click="retryMap">重试加载</button>
+        <div class="map-notice map-floating-surface">
+          <p>{{ message }}</p>
+          <button v-if="!loading" type="button" @click="retryMap">重试加载</button>
+        </div>
       </div>
     </div>
     <div v-if="latest" class="map-caption">
@@ -106,7 +108,10 @@ onUnmounted(() => {
 .map-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .map-frame { position:relative; background:#eff3eb; border-block:1px solid var(--line); }
 .map-canvas { height:clamp(260px,29vw,390px); }
-.map-message { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; padding:20px; text-align:center; background:#eff3eb; }
+.map-message { position:absolute; inset:0; z-index:1; display:grid; place-items:center; padding:20px; text-align:center; }
+.map-notice { padding:12px 16px; border-radius:9px; }
+.map-notice p { margin:0; }
+.map-notice button { margin-top:8px; }
 .map-caption { display:grid; gap:3px; }
 .map-caption strong { font-size:19px; }
 .map-caption time { color:var(--muted); font-size:13px; }

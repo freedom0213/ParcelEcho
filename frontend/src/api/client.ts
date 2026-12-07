@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 export interface User { username: string; display_name: string; role: 'buyer' | 'support'; can_manage_configuration?: boolean }
-export interface Order { number: string; product: string; ordered_on: string; total_cents: number; status: string }
+export interface Order { number: string; product: string; ordered_on: string; total_cents: number; status: string; tracking_number?: string }
 export interface Detail extends Order { specification: string; quantity: number; carrier: string; tracking_number: string }
 export interface TrackingEvent {
   sequence: number
@@ -14,11 +14,46 @@ export interface TrackingEvent {
   map_y: number | null
   coordinates: [number, number] | null
 }
-export interface TrackingView { order: Detail; events: TrackingEvent[] }
+export interface DemoDelivery {
+  origin: string
+  destination: string
+  origin_coordinates: [number, number]
+  destination_coordinates: [number, number]
+  destination_is_approximate: boolean
+}
+export interface TrackingView {
+  order: Detail
+  events: TrackingEvent[]
+  delivery?: DemoDelivery | null
+  delivery_mode?: 'station' | 'door' | 'unknown'
+  remaining_nodes?: { location: string; coordinates: [number, number] }[]
+}
 export interface Ticket { id: number; order_number: string; status: string }
+export interface SupportTicketSummary extends Ticket { reopen_pending: boolean }
 export interface TicketEvent { id: number; kind: string; text: string; occurred_at: string; source_report_id?: number | null }
 export interface BuyerTicket extends Ticket { events: TicketEvent[] }
+export interface BuyerTicketSummary extends Ticket {
+  product: string
+  tracking_number: string
+  title: string
+  created_at: string | null
+  unread_reply: boolean
+  updated_at: string | null
+  latest_reply: string | null
+}
+export interface BuyerTicketDetail extends BuyerTicketSummary {
+  events: TicketEvent[]
+  submitted_question: string | null
+  issue_type: string
+  source: string | null
+  shipment_status: string
+  reopen_pending: boolean
+}
+export interface TicketNotification { ticket_id: number; event_id: number; kind: string; title: string; occurred_at: string; unread: boolean }
 export interface SupportTicket extends BuyerTicket {
+  title: string
+  issue_type: string
+  reopen_pending: boolean
   investigation_id: string | null
   question: string | null
   evidence: {
@@ -32,15 +67,16 @@ export function ticketTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
 }
 export const account = ref<User | null>(null)
+export const buyerTicketNotificationVersion = ref(0)
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
 
 /** API 使用同源登录 Cookie，服务端负责判断实际访问权限。 */
-export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch('/api' + path, body === undefined ? {} : body instanceof FormData ? { method: 'POST', body } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+  const response = await fetch('/api' + path, body === undefined ? { method } : body instanceof FormData ? { method, body } : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}))

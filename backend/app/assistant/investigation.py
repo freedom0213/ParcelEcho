@@ -12,11 +12,13 @@ class InvestigationState(TypedDict, total=False):
 
     number: str
     waybill: str
+    product: str
+    station_scan: bool
     scan: dict
     outcome: dict
 
 
-def investigate(sessions, user, number: str, trace, model) -> dict:
+def investigate(sessions, user, number: str, trace, model, question: str = "") -> dict:
     """在独立签收调查子图中，按最新签收证据选择下一项查询。"""
     agent = "物流调查子 Agent"
 
@@ -27,6 +29,8 @@ def investigate(sessions, user, number: str, trace, model) -> dict:
             scan = next((event for event in tracking.events
                          if event.status in {"驿站代收", "已签收"}), None)
             return {"waybill": tracking.order.tracking_number,
+                    "product": tracking.order.product,
+                    "station_scan": any(event.status == "驿站代收" for event in tracking.events),
                     "scan": scan.model_dump() if scan else {}}
 
         def summarize(result):
@@ -52,7 +56,9 @@ def investigate(sessions, user, number: str, trace, model) -> dict:
             with sessions() as db:
                 rows = find_evidence(db, state["number"], scan["sequence"], kinds)
                 return [{"材料编号": row.evidence_id, "类型": row.kind,
-                         "地点": row.location, "说明": row.summary} for row in rows]
+                         "地点": scan["location"] if state["number"] == "PE-1002"
+                         and row.evidence_id in {"ST-5311-04", "ST-5311-05"} else row.location,
+                         "说明": row.summary} for row in rows]
 
         evidence = trace.run(agent, "read_station_records" if station else "read_delivery_proof",
                              query, lambda rows: "；".join(
@@ -62,21 +68,23 @@ def investigate(sessions, user, number: str, trace, model) -> dict:
             row["类型"] == "pickup" for row in evidence
         ) and scan["status"] == "驿站代收"
         return {"outcome": {
-            "订单号": state["number"], "运单号": state["waybill"], "签收": scan, "凭证": evidence,
+            "订单号": state["number"], "商品": state["product"], "运单号": state["waybill"], "签收": scan, "凭证": evidence,
+            "驿站代收记录": state["station_scan"],
+            "已查凭证类型": list(kinds),
             "处理建议": ("告知驿站地点，目前记录为待取件" if waiting else
                          "结合现有证据解释，仍无法确认本人收件时建议人工核实"),
             "待核实": None if evidence else ("驿站是否实际入库或已取件" if station else "实际签收凭证"),
         }}
 
     def no_signature(state):
-        return {"outcome": {"订单号": state["number"], "处理建议": "当前尚无签收记录"}}
+        return {"outcome": {"订单号": state["number"], "商品": state["product"], "处理建议": "当前尚无签收记录"}}
 
     def assess(state):
         facts = state["outcome"]
         summary = trace.run(agent, "assess_signature", lambda: model.invoke([
-            ("system", "你是物流调查员。用一句话概括这次签收调查能确认什么、还缺什么。"
-             "只能使用给出的记录，不得把驿站代收当成买家本人收到。"),
-            ("human", json.dumps(facts, ensure_ascii=False)),
+            ("system", "你是物流调查员。用两句简短中文整理工单描述：先概括买家反映的问题，再说明记录和待核实事项。"
+             "只能使用给出的记录，不把驿站代收或取件登记当成本人已收到，也不推断丢件。"),
+            ("human", json.dumps({"买家描述": question, "核实结果": facts}, ensure_ascii=False)),
         ]).text.strip(), lambda result: result or "没有生成摘要")
         return {"outcome": {**facts, "调查摘要": summary}}
 

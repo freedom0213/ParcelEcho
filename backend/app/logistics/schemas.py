@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.orders.schemas import OrderDetail
 
@@ -18,8 +20,24 @@ class EventView(BaseModel):
     coordinates: tuple[float, float] | None = None
 
 
+class DemoDelivery(BaseModel):
+    origin: str
+    destination: str
+    origin_coordinates: tuple[float, float]
+    destination_coordinates: tuple[float, float]
+    destination_is_approximate: bool = True
+
+
+class PlannedNode(BaseModel):
+    location: str
+    coordinates: tuple[float, float]
+
+
 class TrackingView(BaseModel):
     """按最新事件优先返回整张运单视图。"""
 
     order: OrderDetail
     events: list[EventView]
+    delivery: DemoDelivery | None = None
+    delivery_mode: Literal["station", "door", "unknown"] = "unknown"
+    remaining_nodes: list[PlannedNode] = Field(default_factory=list)

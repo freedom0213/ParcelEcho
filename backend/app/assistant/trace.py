@@ -8,13 +8,25 @@ from sqlalchemy.orm import sessionmaker
 from app.knowledge.schemas import KnowledgeSource
 from .models import AssistantRunContext, InvestigationHandoff, InvestigationRun
 from .repository import save_run
+from .schemas import PublicActivity
+
+BUYER_ACTIVITY = {
+    "list_my_orders": "查询名下订单",
+    "query_tracking": "获取物流记录",
+    "investigate_signature": "调查签收问题",
+    "read_signature": "核对签收扫描",
+    "read_station_records": "查询驿站入库与取件记录",
+    "read_delivery_proof": "查询上门签收凭证",
+    "search_logistics_faq": "查询物流服务规则",
+    "answer_ready": "整理回复完成",
+}
 
 
 class RunTrace:
     """记录工具耗时与证据摘要，不保存密钥或买家聊天正文。"""
 
     def __init__(self, order_number: str | None, *, prompt_key: str, prompt_version: int,
-                 ticket_id: int | None = None):
+                 ticket_id: int | None = None, emit=None):
         self.number = uuid4().hex
         self.order_number = order_number
         self.started_at = datetime.now(timezone.utc).isoformat()
@@ -27,12 +39,25 @@ class RunTrace:
         self.knowledge_elapsed_ms = 0
         self.sources: dict[int, KnowledgeSource] = {}
         self.lock = Lock()
+        self.emit = emit
+        self.public_activity: dict[int, PublicActivity] = {}
+
+    def publish(self, index: int, name: str, status):
+        if name not in BUYER_ACTIVITY:
+            return
+        entry = PublicActivity(id=index, label=BUYER_ACTIVITY[name], status=status)
+        with self.lock:
+            self.public_activity[index] = entry
+        if self.emit:
+            self.emit({"type": "activity", "activity": entry.model_dump()})
 
     def run(self, agent, name, action, summary):
         """执行一个工具，依调用顺序保留结果和耗时。"""
         step = {"agent": agent, "tool": name}
         with self.lock:
+            index = len(self.steps)
             self.steps.append(step)
+        self.publish(index, name, "running")
         start = perf_counter()
         try:
             result = action()
@@ -45,6 +70,7 @@ class RunTrace:
             raise
         finally:
             step["elapsed_ms"] = round((perf_counter() - start) * 1000)
+            self.publish(index, name, "done" if step.get("status") == "成功" else "failed")
 
     def record_knowledge(self, agent: str, tool: str, elapsed_ms: int,
                          status: str, sources: list[KnowledgeSource]) -> None:
@@ -55,20 +81,25 @@ class RunTrace:
                 self.knowledge_status == "no_match" and status == "unavailable"
             ):
                 self.knowledge_status = status
+            index = len(self.steps)
             self.steps.append({
                 "agent": agent, "tool": tool, "elapsed_ms": elapsed_ms,
                 "status": "失败" if status == "unavailable" else "成功",
                 "evidence": "知识库暂不可用" if status == "unavailable" else f"命中 {len(sources)} 个片段",
             })
+        self.publish(index, tool, "failed" if status == "unavailable" else "done")
 
     def mark_answer_ready(self, *, agent: str = "主 Agent", evidence: str = "已生成给买家的答复。") -> None:
         """主图已有最终答案时记录完成事件，答复正文不进入后台轨迹。"""
-        self.steps.append({
-            "agent": agent,
-            "tool": "answer_ready",
-            "status": "成功",
-            "evidence": evidence,
-        })
+        with self.lock:
+            index = len(self.steps)
+            self.steps.append({
+                "agent": agent,
+                "tool": "answer_ready",
+                "status": "成功",
+                "evidence": evidence,
+            })
+        self.publish(index, "answer_ready", "done")
 
     def persist(self, sessions: sessionmaker, status: str, handoff: InvestigationHandoff | None = None):
         """问答结束后持久保存成功或失败的追踪结果。"""

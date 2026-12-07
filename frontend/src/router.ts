@@ -2,7 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { account, api, ApiError, home, type User } from './api/client'
 import Login from './views/Login.vue'
 import BuyerOrders from './views/buyer/BuyerOrders.vue'
-import Assistant from './views/buyer/Assistant.vue'
+import BuyerHome from './views/buyer/BuyerHome.vue'
 import OrderDetail from './views/buyer/OrderDetail.vue'
 import InfoPage from './views/buyer/InfoPage.vue'
 import Tickets from './views/support/Tickets.vue'
@@ -17,10 +17,14 @@ export const router = createRouter({
   routes: [
     { path: '/', redirect: '/login' },
     { path: '/login', component: Login },
-    { path: '/buyer/home', component: BuyerOrders, props: { overview: true } },
-    { path: '/buyer/orders', component: BuyerOrders, props: { overview: false } },
+    { path: '/buyer/home', component: BuyerHome },
+    { path: '/buyer/orders', component: BuyerOrders },
     { path: '/buyer/orders/:number', component: OrderDetail, props: true },
-    { path: '/buyer/assistant', component: Assistant },
+    { path: '/buyer/tracking', component: () => import('./views/buyer/BuyerTracking.vue') },
+    { path: '/buyer/tickets', component: () => import('./views/buyer/BuyerTickets.vue') },
+    { path: '/buyer/tickets/:ticketId(\\d+)', component: () => import('./views/buyer/BuyerTicketDetail.vue'), props: true },
+    { path: '/buyer/assistant', component: () => import('./views/buyer/Assistant.vue') },
+    { path: '/buyer/messages', component: () => import('./views/buyer/BuyerMessages.vue') },
     { path: '/buyer/me', component: InfoPage, props: { page: 'me' } },
     { path: '/buyer/about', component: InfoPage, props: { page: 'about' } },
     { path: '/manage', redirect: '/manage/about' },
@@ -60,5 +64,11 @@ router.beforeEach(async to => {
   const matchesRole = (user.role === 'support') === support
   if (to.path === login) return matchesRole ? home(user) : true
   if (!matchesRole) return home(user)
+  if (to.path === '/buyer/tickets' && typeof to.query.ticket === 'string' && /^[1-9]\d*$/.test(to.query.ticket)) {
+    return { path: '/buyer/tickets/' + to.query.ticket, query: { order: to.query.order }, replace: true }
+  }
+  if (typeof to.params.number === 'string' && to.path.startsWith('/buyer/orders/') && to.hash === '#verification') {
+    return { path: '/buyer/tickets', query: { order: to.params.number }, replace: true }
+  }
   return true
 })

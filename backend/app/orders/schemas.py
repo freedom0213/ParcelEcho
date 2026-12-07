@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app.logistics.scenarios import shipment_stage
 
 
 class OrderSummary(BaseModel):
@@ -10,6 +12,12 @@ class OrderSummary(BaseModel):
     status: str
     ordered_on: str
     total_cents: int
+    tracking_number: str
+
+    @field_validator("status")
+    @classmethod
+    def normalize_logistics_stage(cls, value: str) -> str:
+        return shipment_stage(value)
 
 
 class OrderDetail(OrderSummary):
@@ -18,4 +26,3 @@ class OrderDetail(OrderSummary):
     specification: str
     quantity: int
     carrier: str
-    tracking_number: str

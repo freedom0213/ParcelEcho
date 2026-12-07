@@ -1,11 +1,49 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import StreamingResponse
 
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
-from .schemas import ChatReply, ChatRequest, TicketAssistantReply, TicketAssistantRequest
+from . import conversations
+from .schemas import (
+    ChatReply, ChatRequest, ConversationDetail, ConversationMessage, ConversationStart,
+    ConversationSummary, ConversationUpdate, TicketAssistantReply, TicketAssistantRequest,
+)
 from .service import answer_question, read_ai_observability
 from .ticket_assistant import draft_ticket_reply
 
 router = APIRouter(prefix="/api", tags=["回音助手"])
+
+
+@router.get("/assistant/conversations", response_model=list[ConversationSummary])
+def buyer_conversations(user: CurrentAccount, db: Database):
+    return conversations.list_conversations(db, user)
+
+
+@router.post("/assistant/conversations", response_model=ConversationSummary, status_code=201)
+def start_conversation(data: ConversationStart, user: CurrentAccount, db: Database):
+    return conversations.start_conversation(db, user, data.order_number)
+
+
+@router.get("/assistant/conversations/{conversation_id}", response_model=ConversationDetail)
+def conversation_detail(conversation_id: int, user: CurrentAccount, db: Database):
+    return conversations.conversation_detail(db, user, conversation_id)
+
+
+@router.patch("/assistant/conversations/{conversation_id}", response_model=ConversationSummary)
+def update_conversation(conversation_id: int, data: ConversationUpdate, user: CurrentAccount, db: Database):
+    return conversations.update_conversation(db, user, conversation_id, data)
+
+
+@router.delete("/assistant/conversations/{conversation_id}", status_code=204)
+def delete_conversation(conversation_id: int, user: CurrentAccount, db: Database):
+    conversations.delete_conversation(db, user, conversation_id)
+    return Response(status_code=204)
+
+
+@router.post("/assistant/conversations/{conversation_id}/stream")
+def conversation_stream(conversation_id: int, data: ConversationMessage, request: Request, user: CurrentAccount):
+    events = conversations.stream_message(request.app.state.sessions, user, conversation_id, data)
+    return StreamingResponse(events, media_type="text/event-stream",
+                             headers={"X-Accel-Buffering": "no"})
 
 
 @router.post("/assistant/messages", response_model=ChatReply)

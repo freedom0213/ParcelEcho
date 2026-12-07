@@ -31,8 +31,7 @@ def activate(client, version, expected, scene=BUYER_SCENE):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
+def client(tmp_path):
     with TestClient(create_app(tmp_path / "prompts.db")) as http:
         sign_in(http)
         yield http
@@ -129,27 +128,25 @@ def test_missing_model_config_and_model_failure_return_clear_errors(client, monk
     assert failure.json()["detail"] == "Prompt 试跑失败，请稍后重试"
 
 
-def test_access_and_request_validation(client, monkeypatch):
+def test_access_and_request_validation(client):
     assert create_draft(client, " ").status_code == 422
     assert create_draft(client, "abc\x00def").status_code == 422
     assert client.post(f"{BUYER_SCENE}/preview", json={"version": 2, "sample": "一个问题"}).status_code == 404
     assert client.get(f"{PROMPTS}/unknown/versions").status_code == 404
-    monkeypatch.delenv("KNOWLEDGE_MANAGERS")
     assert client.get(PROMPTS).status_code == 200
     assert client.get(f"{BUYER_SCENE}/versions").status_code == 200
-    assert create_draft(client).status_code == 403
-    assert activate(client, 1, 1).status_code == 403
-    assert client.post(f"{BUYER_SCENE}/preview", json={"version": 1, "sample": "一个问题"}).status_code == 403
+    assert create_draft(client).status_code == 201
+    assert activate(client, 2, 1).status_code == 200
     sign_in(client, "buyer01")
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "buyer01")
+    assert activate(client, 1, 2).status_code == 403
+    assert client.post(f"{BUYER_SCENE}/preview", json={"version": 1, "sample": "一个问题"}).status_code == 403
     assert client.get(PROMPTS).status_code == 403
     assert create_draft(client).status_code == 403
     client.post("/api/auth/logout")
     assert client.get(PROMPTS).status_code == 401
 
 
-def test_prompt_migration_keeps_existing_knowledge_and_survives_restart(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
+def test_prompt_migration_keeps_existing_knowledge_and_survives_restart(tmp_path):
     path = tmp_path / "before-prompts.db"
     documents = "/api/support/knowledge/documents"
     with TestClient(create_app(path)) as http:

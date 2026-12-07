@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, ticketTime, type BuyerTicket } from '../api/client'
 
-const props = defineProps<{ number: string }>()
+const props = defineProps<{ number: string; ticketId?: number }>()
 const tickets = ref<BuyerTicket[] | null>(null)
+const visibleTickets = computed(() => tickets.value?.filter(ticket => !props.ticketId || ticket.id === props.ticketId) ?? [])
 const pending = ref(false)
 const error = ref('')
 const confirming = ref<number>()
@@ -42,7 +43,8 @@ onMounted(() => {
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="!tickets" role="status">正在读取核实进度…</p>
     <p v-else-if="!tickets.length" class="muted">这笔订单暂无核实工单。</p>
-    <article v-for="ticket in tickets || []" :key="ticket.id" class="ticket-progress">
+    <p v-else-if="!visibleTickets.length" class="muted">这笔订单没有该核实工单。</p>
+    <article v-for="ticket in visibleTickets" :key="ticket.id" class="ticket-progress">
       <div class="sectionhead"><h3>工单 #{{ ticket.id }}</h3><span class="status">{{ ticket.status }}</span></div>
       <ol>
         <li v-for="entry in ticket.events" :key="entry.id">

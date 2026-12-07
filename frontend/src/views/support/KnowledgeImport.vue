@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
 import { onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import { api } from '../../api/client'
-import { audienceName, canManage, documents, library, useRequest, type Audience, type KnowledgeDoc, type ImportResult } from './knowledge'
+import { audienceName, documents, library, useRequest, type Audience, type KnowledgeDoc, type ImportResult } from './knowledge'
 
 const props = defineProps<{ id?: string }>()
 const router = useRouter()
@@ -32,10 +33,10 @@ function submit() {
 </script>
 <template>
   <article class="support-page">
-    <header class="support-page-head"><h1>{{ id ? '导入新版本' : '导入文档' }}</h1><Button :as="RouterLink" :to="id ? library + '/' + id : library" variant="outline">返回文档</Button></header>
+    <KnowledgeBreadcrumbs :current="id ? '导入新版本' : '导入文档'" :document-id="id" />
+    <header class="support-page-head"><h1>{{ id ? '导入新版本' : '导入文档' }}</h1></header>
     <section class="support-card resource-form">
-      <p v-if="!canManage">当前账号可查看文档和切分片段。导入与发布需要知识库管理权限。</p>
-      <p v-else-if="doc?.archived_at">这份文档已下架。</p>
+      <p v-if="doc?.archived_at">这份文档已下架。</p>
       <form v-else-if="!id || doc" @submit.prevent="submit">
         <h2>{{ doc?.title || '文档资料' }}</h2>
         <p class="muted">导入后先预览切分结果，发布后助手即可检索。</p>

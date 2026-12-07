@@ -1,7 +1,5 @@
-import { computed, ref } from 'vue'
-import { account } from '../../api/client'
+import { ref } from 'vue'
 
-export const canManage = computed(() => account.value?.can_manage_configuration === true)
 export const documents = '/support/knowledge/documents'
 export const library = '/manage/knowledge/documents'
 export const prompts = '/support/prompts'

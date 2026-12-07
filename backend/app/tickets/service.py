@@ -7,15 +7,24 @@ from sqlalchemy.orm import Session
 from app.assistant.repository import owned_handoff
 from app.auth.models import Account
 from app.auth.service import require_role
+from app.logistics.scenarios import shipment_stage
+from app.orders.models import Order
 from app.orders.service import order_detail
 from . import repository
-from .models import Ticket, TicketCase, TicketEvent
-from .schemas import BuyerTicket, PublishFeedback, SupportTicket, TicketEventView
+from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
+from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
+                      ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
+                      TicketNotification)
 
 PENDING = "待核实"
 IN_PROGRESS = "核实中"
 WAITING_BUYER = "待买家确认"
+WAITING_MESSAGE = "待买家补充"
 RESOLVED = "已解决"
+CLOSED = "已关闭"
+REOPENABLE = {WAITING_BUYER, RESOLVED, CLOSED}
+NOTIFICATIONS = {"reply": "客服已回复", "completed": "工单已处理完成", "closed": "工单已关闭",
+                 "reopened": "工单已重新开启", "reopen_rejected": "重新开启申请已审核"}
 
 
 def _append(db: Session, ticket: Ticket, kind: str, message: str, *,
@@ -32,10 +41,30 @@ def _ticket(db: Session, ticket_id: int) -> Ticket:
     return ticket
 
 
+def _owned_ticket(db: Session, user: Account, ticket_id: int) -> tuple[Ticket, Order]:
+    require_role(user, "buyer")
+    ticket = _ticket(db, ticket_id)
+    try:
+        return ticket, order_detail(db, user, ticket.order_number)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        raise HTTPException(404, "工单不存在或不可见") from None
+
+
+def _reopen_pending(events: list[TicketEvent] | list[TicketEventView]) -> bool:
+    decision = next((event.kind for event in reversed(events)
+                     if event.kind in {"reopen_requested", "reopened", "reopen_rejected"}), None)
+    return decision == "reopen_requested"
+
+
+def _public_events(events: list[TicketEvent]) -> list[TicketEventView]:
+    return [TicketEventView.model_validate(event).model_copy(update={"source_report_id": None})
+            for event in events if event.kind != "station_report"]
+
+
 def _buyer_view(db: Session, ticket: Ticket) -> BuyerTicket:
-    events = [TicketEventView.model_validate(event).model_copy(update={"source_report_id": None})
-              for event in repository.ticket_events(db, ticket.id)
-              if event.kind != "station_report"]
+    events = _public_events(repository.ticket_events(db, ticket.id))
     return BuyerTicket(id=ticket.id, order_number=ticket.order_number, status=ticket.status, events=events)
 
 
@@ -44,13 +73,15 @@ def _write_lock(db: Session) -> None:
     db.execute(text("BEGIN IMMEDIATE"))
 
 
-def list_tickets(db: Session, user: Account) -> list[Ticket]:
+def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
     """仅后台账号可读取工单队列。"""
     require_role(user, "support")
-    return repository.list_tickets(db)
+    pending = repository.tickets_awaiting_reopen(db)
+    return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
+                                 reopen_pending=ticket.id in pending) for ticket in repository.list_tickets(db)]
 
 
-def submit_ticket(db: Session, user: Account, number: str) -> BuyerTicket:
+def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | None = None) -> BuyerTicket:
     """买家确认提交后，每个调查编号最多创建一张工单。"""
     require_role(user, "buyer")
     _write_lock(db)
@@ -65,6 +96,9 @@ def submit_ticket(db: Session, user: Account, number: str) -> BuyerTicket:
         db.flush()
         db.add(TicketCase(ticket_id=ticket.id, investigation_id=number))
         _append(db, ticket, "submitted", "已提交，待客服核实。")
+        if draft:
+            db.add(TicketForm(ticket_id=ticket.id, title=draft.title, issue_type=draft.issue_type))
+            _append(db, ticket, "buyer_message", draft.text)
     db.commit()
     return _buyer_view(db, ticket)
 
@@ -75,6 +109,134 @@ def buyer_tickets(db: Session, user: Account, number: str) -> list[BuyerTicket]:
     return [_buyer_view(db, ticket) for ticket in repository.order_tickets(db, number)]
 
 
+def _buyer_summary(ticket: Ticket, order: Order, events: list[TicketEvent] | list[TicketEventView],
+                   form: TicketForm | None, seen: int | None) -> BuyerTicketSummary:
+    return BuyerTicketSummary(
+        id=ticket.id, order_number=order.number, product=order.product,
+        tracking_number=order.tracking_number, status=ticket.status,
+        title=form.title if form else "包裹签收核实",
+        created_at=next((event.occurred_at for event in events if event.kind == "submitted"), None),
+        updated_at=events[-1].occurred_at if events else None,
+        latest_reply=next((event.text for event in reversed(events) if event.kind == "reply"), None),
+        unread_reply=any(event.kind == "reply" and event.id > (seen or 0) for event in events),
+    )
+
+
+def list_buyer_tickets(db: Session, user: Account, number: str | None) -> list[BuyerTicketSummary]:
+    require_role(user, "buyer")
+    if number:
+        order_detail(db, user, number)
+    events = repository.public_events_by_ticket(db, user.id, number)
+    summaries = [_buyer_summary(ticket, order, events.get(ticket.id, []), form, seen)
+                 for ticket, order, form, seen in repository.buyer_ticket_rows(db, user.id, number)]
+    return sorted(summaries, key=lambda item: (item.created_at or "", item.id), reverse=True)
+
+
+def buyer_ticket_detail(db: Session, user: Account, ticket_id: int) -> BuyerTicketDetail:
+    ticket, order = _owned_ticket(db, user, ticket_id)
+    events = _public_events(repository.ticket_events(db, ticket.id))
+    handoff = repository.source_investigation(db, ticket.id)
+    form = db.get(TicketForm, ticket.id)
+    read = db.get(TicketRead, ticket.id)
+    return BuyerTicketDetail(**_buyer_summary(ticket, order, events, form, read.event_id if read else None).model_dump(),
+                             events=events, submitted_question=handoff.question if handoff and not form else None,
+                             issue_type=form.issue_type if form else "签收核实", shipment_status=shipment_stage(order.status),
+                             source="AI 客服" if handoff else "买家创建" if form else None,
+                             reopen_pending=_reopen_pending(events))
+
+
+def create_ticket(db: Session, user: Account, data: CreateTicket) -> BuyerTicketDetail:
+    order_detail(db, user, data.order_number)
+    ticket = Ticket(order_number=data.order_number, status=PENDING)
+    db.add(ticket)
+    db.flush()
+    db.add(TicketForm(ticket_id=ticket.id, title=data.title, issue_type=data.issue_type))
+    _append(db, ticket, "submitted", "买家提交了服务工单。")
+    _append(db, ticket, "buyer_message", data.text)
+    db.commit()
+    return buyer_ticket_detail(db, user, ticket.id)
+
+
+def buyer_message(db: Session, user: Account, ticket_id: int, message: str) -> BuyerTicketDetail:
+    require_role(user, "buyer")
+    _write_lock(db)
+    ticket, _ = _owned_ticket(db, user, ticket_id)
+    if ticket.status != WAITING_MESSAGE:
+        raise HTTPException(409, "当前工单不开放买家留言")
+    ticket.status = IN_PROGRESS
+    _append(db, ticket, "buyer_message", message)
+    db.commit()
+    return buyer_ticket_detail(db, user, ticket_id)
+
+
+def request_reopen(db: Session, user: Account, ticket_id: int, reason: str) -> BuyerTicketDetail:
+    require_role(user, "buyer")
+    _write_lock(db)
+    ticket, _ = _owned_ticket(db, user, ticket_id)
+    if ticket.status not in REOPENABLE or _reopen_pending(repository.ticket_events(db, ticket_id)):
+        raise HTTPException(409, "当前工单无法申请重新开启")
+    _append(db, ticket, "reopen_requested", reason)
+    db.commit()
+    return buyer_ticket_detail(db, user, ticket_id)
+
+
+def decide_reopen(db: Session, user: Account, ticket_id: int, data: ReopenDecision) -> SupportTicket:
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    if ticket.status not in REOPENABLE or not _reopen_pending(repository.ticket_events(db, ticket_id)):
+        raise HTTPException(409, "当前没有待审核的重新开启申请")
+    if data.approve:
+        ticket.status = IN_PROGRESS
+    _append(db, ticket, "reopened" if data.approve else "reopen_rejected", data.text)
+    db.commit()
+    return support_detail(db, user, ticket_id)
+
+
+def support_message(db: Session, user: Account, ticket_id: int, data: SupportMessage) -> SupportTicket:
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    if ticket.status != IN_PROGRESS:
+        raise HTTPException(409, "当前工单不开放客服留言")
+    ticket.status = {"reply": WAITING_MESSAGE, "complete": WAITING_BUYER, "close": CLOSED}[data.action]
+    _append(db, ticket, "reply", data.text, outcome=data.action)
+    if data.action != "reply":
+        _append(db, ticket, "completed" if data.action == "complete" else "closed",
+                "客服已提交处理结果，等待买家确认。" if data.action == "complete" else "客服已关闭工单。")
+    db.commit()
+    return support_detail(db, user, ticket_id)
+
+
+def mark_read(db: Session, user: Account, ticket_id: int, event_id: int) -> None:
+    require_role(user, "buyer")
+    _write_lock(db)
+    _owned_ticket(db, user, ticket_id)
+    event = db.get(TicketEvent, event_id)
+    if event is None or event.ticket_id != ticket_id or event.kind == "station_report":
+        raise HTTPException(404, "找不到对应的工单记录")
+    cursor = db.get(TicketRead, ticket_id)
+    if cursor is None:
+        db.add(TicketRead(ticket_id=ticket_id, event_id=event_id))
+    elif cursor.event_id < event_id:
+        cursor.event_id = event_id
+    db.commit()
+
+
+def buyer_notifications(db: Session, user: Account) -> list[TicketNotification]:
+    require_role(user, "buyer")
+    events = repository.public_events_by_ticket(db, user.id)
+    records = [TicketNotification(ticket_id=ticket.id, event_id=event.id, kind=event.kind,
+                                  title="客服已回复，请补充信息" if event.kind == "reply" and (
+                                      event.outcome == "reply" or event.outcome == "missing" and ticket.status == WAITING_MESSAGE
+                                  )
+                                  else NOTIFICATIONS[event.kind], occurred_at=event.occurred_at,
+                                  unread=event.id > (seen or 0))
+               for ticket, _, _, seen in repository.buyer_ticket_rows(db, user.id)
+               for event in events.get(ticket.id, []) if event.kind in NOTIFICATIONS]
+    return sorted(records, key=lambda event: event.event_id, reverse=True)
+
+
 def confirm_resolution(db: Session, user: Account, ticket_id: int) -> BuyerTicket:
     """仅订单所属买家确认已解决后关闭工单，重复确认返回原结果。"""
     require_role(user, "buyer")
@@ -82,6 +244,8 @@ def confirm_resolution(db: Session, user: Account, ticket_id: int) -> BuyerTicke
     ticket = _ticket(db, ticket_id)
     order_detail(db, user, ticket.order_number)
     if ticket.status == WAITING_BUYER:
+        if _reopen_pending(repository.ticket_events(db, ticket_id)):
+            raise HTTPException(409, "重新开启申请正在审核")
         ticket.status = RESOLVED
         _append(db, ticket, "resolved", "买家已确认问题解决。")
     elif ticket.status != RESOLVED:
@@ -95,11 +259,15 @@ def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
     require_role(user, "support")
     ticket = _ticket(db, ticket_id)
     handoff = repository.source_investigation(db, ticket.id)
+    form = db.get(TicketForm, ticket.id)
+    events = repository.ticket_events(db, ticket.id)
+    question = handoff.question if handoff else next((event.text for event in events if event.kind == "buyer_message"), None)
     return SupportTicket(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
                          investigation_id=handoff.number if handoff else None,
-                         question=handoff.question if handoff else None,
+                         question=question, title=form.title if form else "包裹签收核实",
+                         issue_type=form.issue_type if form else "签收核实", reopen_pending=_reopen_pending(events),
                          evidence=handoff.evidence if handoff else None,
-                         events=[TicketEventView.model_validate(e) for e in repository.ticket_events(db, ticket.id)])
+                         events=[TicketEventView.model_validate(e) for e in events])
 
 
 def start_review(db: Session, user: Account, ticket_id: int) -> SupportTicket:
@@ -152,6 +320,10 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
         raise HTTPException(409, "请先选择本工单的核实反馈并填写回复")
     if report.outcome == "found":
         ticket.status = WAITING_BUYER
+    else:
+        ticket.status = WAITING_MESSAGE
     _append(db, ticket, "reply", message, outcome=report.outcome, report_id=report.id)
+    if report.outcome == "found":
+        _append(db, ticket, "completed", "客服已提交核实结果，等待买家确认。")
     db.commit()
     return support_detail(db, user, ticket_id)

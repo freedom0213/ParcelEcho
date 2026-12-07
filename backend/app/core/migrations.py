@@ -1,14 +1,15 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 
-from sqlalchemy import Column, DateTime, MetaData, String, Table, select
+from sqlalchemy import Column, DateTime, MetaData, String, Table, inspect, select
 from sqlalchemy.engine import Engine
 
-from app.assistant.models import AssistantRunContext
+from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange
 from app.knowledge.models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
+from app.tickets.models import TicketForm, TicketRead
 from .database import Base
 
 KNOWLEDGE_REVISION = "0001_knowledge_documents"
@@ -17,7 +18,12 @@ PROMPT_REVISION = "0003_prompt_versions"
 PROMPT_TABLES = (PromptTemplate.__table__, PromptVersion.__table__)
 ASSISTANT_CONTEXT_REVISION = "0004_assistant_run_context"
 ASSISTANT_CONTEXT_TABLES = (AssistantRunContext.__table__,)
-MIGRATED_TABLES = KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES
+BUYER_CONVERSATIONS_REVISION = "0005_buyer_conversations"
+BUYER_CONVERSATION_DELETE_REVISION = "0006_buyer_conversation_delete"
+BUYER_CONVERSATION_TABLES = (BuyerConversation.__table__, BuyerExchange.__table__)
+TICKET_WORKFLOW_REVISION = "0007_ticket_workflow"
+TICKET_WORKFLOW_TABLES = (TicketForm.__table__, TicketRead.__table__)
+MIGRATED_TABLES = KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES + TICKET_WORKFLOW_TABLES
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -65,3 +71,26 @@ def initialize_schema(engine: Engine) -> None:
             connection.execute(revisions.insert().values(
                 revision=ASSISTANT_CONTEXT_REVISION, applied_at=datetime.now(timezone.utc),
             ))
+        if BUYER_CONVERSATIONS_REVISION not in applied:
+            Base.metadata.create_all(connection, tables=BUYER_CONVERSATION_TABLES)
+            connection.execute(revisions.insert().values(
+                revision=BUYER_CONVERSATIONS_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if BUYER_CONVERSATION_DELETE_REVISION not in applied:
+            columns = inspect(connection).get_columns("buyer_conversations")
+            if not any(column["name"] == "deleted_at" for column in columns):
+                connection.exec_driver_sql("ALTER TABLE buyer_conversations ADD COLUMN deleted_at VARCHAR")
+            connection.execute(revisions.insert().values(
+                revision=BUYER_CONVERSATION_DELETE_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if TICKET_WORKFLOW_REVISION not in applied:
+            Base.metadata.create_all(connection, tables=TICKET_WORKFLOW_TABLES)
+            connection.exec_driver_sql("""
+                UPDATE tickets SET status = '待买家补充'
+                WHERE status = '核实中' AND (
+                    SELECT outcome FROM ticket_events
+                    WHERE ticket_id = tickets.id AND kind = 'reply'
+                    ORDER BY id DESC LIMIT 1
+                ) = 'missing'
+            """)
+            connection.execute(revisions.insert().values(revision=TICKET_WORKFLOW_REVISION, applied_at=datetime.now(timezone.utc)))

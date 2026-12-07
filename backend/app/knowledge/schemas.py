@@ -3,6 +3,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Audience = Literal["buyer_public", "support_internal"]
+SearchStrategy = Literal["fts5", "substring", "vector", "hybrid"]
+VectorStatus = Literal["ready", "disabled", "unavailable", "skipped"]
 VersionNumber = Annotated[int, Field(ge=1)]
 
 
@@ -67,6 +69,7 @@ class SearchRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=160)]
     audience: Audience = Field(default="support_internal", description="buyer_public 模拟买家范围，support_internal 查询全部客服可见资料")
     limit: int = Field(default=5, ge=1, le=20)
+    mode: Literal["keyword", "vector", "hybrid"] = "hybrid"
 
 
 class KnowledgeSource(BaseModel):
@@ -86,5 +89,6 @@ class SearchHit(KnowledgeSource):
 class SearchResult(BaseModel):
     query: str
     audience: Audience
-    strategy: Literal["fts5", "substring"]
+    strategy: SearchStrategy
+    vector_status: VectorStatus
     items: list[SearchHit]

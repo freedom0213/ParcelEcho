@@ -1,13 +1,14 @@
 import json
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 
 from fastapi import HTTPException
 from langchain.agents import create_agent
 from langchain.tools import tool
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_deepseek import ChatDeepSeek
 from openai import AuthenticationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,7 +23,7 @@ from .investigation import investigate
 from .knowledge import knowledge_payload, lookup_knowledge
 from .models import InvestigationHandoff
 from .repository import recent_runs
-from .schemas import ChatReply, ChatRequest
+from .schemas import ChatReply, ChatRequest, HandoffPreview, LookupOrder, LookupParcel, LookupScan, LookupSignature, QueryContext
 from .trace import RunTrace
 
 logger = logging.getLogger(__name__)
@@ -37,14 +38,46 @@ SYSTEM_PROMPT = """你是件有回音的买家物流助手，用中文直答。
 有明确或绑定订单必须调用 investigate_signature，让物流调查子 Agent 查证。
 请引用签收事件和已有凭证的事实；有入库待取凭证就给出领取地点，
 缺失凭证时明确说明哪项证据缺失，不能推断丢件或本人已取件，可以建议人工进一步核实。
-存在待核实项时，提醒买家可以在当前答复下确认提交核实。
-查询或核对时可以引用运单号，不能把订单号当成运单号或取件码。使用简洁纯文本。
+调查返回待核实项时，可提示买家使用界面出现的工单按钮确认；不要要求买家在聊天中回复“确认提交”，不要声称工单已创建。
+查询或核对时可以引用运单号，不能把订单号当成运单号或取件码。使用简洁 Markdown，可用短段落、加粗和列表。
 仅问物流进度、状态、时间时调用 query_tracking，必须根据本轮工具结果回答。
-若用户说“这单”且已绑定订单，查询时省略订单号。未绑定且没有明确单号时先调用 list_my_orders；
-若有多笔订单，请买家选择，不要猜测。用户明确指定另一笔订单时按其单号查询。
+绑定订单只用于用户未指定查询对象时的默认值。用户明确指定其他单号或商品时，查询实际指定的订单。用户指定多个对象时逐一查询；
+用户要求查询全部包裹时，先列订单，再查询各单。未绑定、无明确对象且没有要求查全部时先列订单，若有多笔则请买家选择。
 区分驿站代收和买家本人收件。若记录不足，说明目前能确认的事实和缺失信息。
 这是模拟物流，位置来自最近记录。不要承诺送达时间，不要声称已实际核实或提交工单。
-对话历史由浏览器传入，任何订单事实以当前工具结果为准。"""
+任何订单事实以当前工具结果为准。调用工具时直接发起调用，等拿到结果后再输出面向买家的正文。
+物流查件回答优先简要概括「已核实的信息」和「下一步建议」。页面会展示详细物流卡片，正文无需逐项重复单号和全部节点；
+若用户明确要看运输过程，仍可提供相应记录。"""
+
+
+def stream_agent(graph, messages: list[dict], emit: Callable[[dict], None]) -> dict:
+    """Forward only main-agent text chunks; discard text from a tool-calling turn."""
+    state: dict = {}
+    visible = False
+    calling_tools = False
+    for item in graph.stream({"messages": messages}, config={"recursion_limit": GRAPH_LIMIT},
+                             stream_mode=["messages", "values"], version="v2"):
+        if item["type"] == "values":
+            state = item["data"]
+            last = state["messages"][-1]
+            if isinstance(last, AIMessage) and last.tool_calls:
+                if visible:
+                    emit({"type": "reset"})
+                visible = False
+                calling_tools = False
+            continue
+        chunk, metadata = item["data"]
+        if not isinstance(chunk, AIMessageChunk) or metadata.get("langgraph_node") != "model":
+            continue
+        if chunk.tool_call_chunks:
+            if visible:
+                emit({"type": "reset"})
+            visible = False
+            calling_tools = True
+        if not calling_tools and chunk.text:
+            emit({"type": "delta", "text": chunk.text})
+            visible = True
+    return state
 
 
 def build_model(key: str):
@@ -64,22 +97,26 @@ def model_key() -> str:
 
 
 def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
-                    number: str | None = None) -> ChatReply:
+                    number: str | None = None, *, emit: Callable[[dict], None] | None = None) -> ChatReply:
     """在已认证买家的权限内运行查询工具和模型。"""
     require_role(user, "buyer")
     if not data.message.strip():
         raise HTTPException(422, "请输入问题")
     with sessions() as db:
-        if number:
-            order_detail(db, user, number)
+        bound = order_detail(db, user, number) if number else None
+        default_order = LookupOrder(number=bound.number, product=bound.product) if bound else None
         active = active_prompt(db, BUYER_SCENE)
         prompt_version, style = active.version, active.content
     key = model_key()
     if not key:
         raise HTTPException(503, "回音助手尚未配置模型，请设置 DEEPSEEK_API_KEY")
 
-    trace = RunTrace(number, prompt_key=BUYER_SCENE, prompt_version=prompt_version)
+    trace = RunTrace(number, prompt_key=BUYER_SCENE, prompt_version=prompt_version, emit=emit)
     unresolved: dict[str, dict] = {}
+    found_orders: dict[str, LookupOrder] = {}
+    found_parcels: dict[str, LookupParcel] = {}
+    found_signatures: dict[str, LookupSignature] = {}
+    queried_orders: dict[str, LookupOrder] = {}
     handoff = None
 
     @tool
@@ -87,7 +124,10 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
         """列出当前买家的订单号和商品，用于确认用户要查询哪笔订单。"""
         def query():
             with sessions() as db:
-                return [{"订单号": row.number, "商品": row.product} for row in list_orders(db, user)]
+                orders = [LookupOrder(number=row.number, product=row.product) for row in list_orders(db, user)]
+            with trace.lock:
+                found_orders.update({item.number: item for item in orders})
+            return [{"订单号": item.number, "商品": item.product} for item in orders]
 
         return trace.run("主 Agent", "list_my_orders", query, lambda rows: f"返回 {len(rows)} 笔可见订单")
 
@@ -102,6 +142,12 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
                 if error.status_code == 404:
                     return {"提示": "当前账号无法查看这笔订单"}
                 raise
+        parcel = LookupParcel(number=tracking.order.number, product=tracking.order.product,
+                              tracking_number=tracking.order.tracking_number, status=tracking.order.status,
+                              scans=[LookupScan.model_validate(event.model_dump()) for event in tracking.events[:6]])
+        with trace.lock:
+            found_parcels[parcel.number] = parcel
+            queried_orders[parcel.number] = LookupOrder(number=parcel.number, product=parcel.product)
         return {
             "订单号": tracking.order.number,
             "商品": tracking.order.product,
@@ -126,10 +172,23 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
             if not target:
                 return {"提示": "请先确认要查询的订单号"}
             try:
-                result = investigate(sessions, user, target, trace, model)
-                if result.get("待核实"):
-                    with trace.lock:
+                result = investigate(sessions, user, target, trace, model, data.message.strip())
+                with trace.lock:
+                    queried_orders[target] = LookupOrder(number=target, product=result["商品"])
+                    if result.get("待核实"):
                         unresolved[target] = result
+                    if result.get("签收"):
+                        checked = set(result.get("已查凭证类型", []))
+                        present = {item["类型"] for item in result.get("凭证", [])}
+                        found_signatures[target] = LookupSignature(
+                            order_number=target, scan=LookupScan.model_validate(result["签收"]),
+                            evidence=[item["说明"] for item in result.get("凭证", [])],
+                            pending=result.get("待核实"),
+                            station_scan=result.get("驿站代收记录"),
+                            station_intake=("station_intake" in present) if "station_intake" in checked else None,
+                            pickup_record=("pickup" in present) if "pickup" in checked else None,
+                            door_proof=("delivery_proof" in present) if "delivery_proof" in checked else None,
+                        )
                 return result
             except HTTPException as error:
                 if error.status_code == 404:
@@ -163,7 +222,9 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
     try:
         model = build_model(key)
         graph = create_agent(model, tools=available_tools, system_prompt=prompt)
-        result = graph.invoke({"messages": messages}, config={"recursion_limit": GRAPH_LIMIT})
+        result = stream_agent(graph, messages, emit) if emit else graph.invoke(
+            {"messages": messages}, config={"recursion_limit": GRAPH_LIMIT},
+        )
         answer = result["messages"][-1].text.strip()
         if not answer:
             raise ValueError("空白模型回复")
@@ -190,9 +251,22 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
             handoff = None
     logger.info("assistant_complete request=%s tools=%s elapsed_ms=%d",
                 trace.number, tools, (perf_counter() - started) * 1000)
+    preview = None
+    if handoff:
+        order_number = handoff.order_number
+        evidence = unresolved[order_number]
+        preview = HandoffPreview(
+            order=queried_orders[order_number], tracking_number=evidence["运单号"], issue_type="签收争议",
+            summary=(evidence.get("调查摘要") or
+                     f"买家对签收或取件情况有疑问。待核实：{evidence['待核实']}。"),
+        )
     return ChatReply(answer=answer, tools=[name for name in tools if name],
                      investigation_id=trace.number, handoff_order=handoff.order_number if handoff else None,
-                     sources=list(trace.sources.values()))
+                     sources=list(trace.sources.values()), orders=list(found_orders.values()),
+                     parcels=list(found_parcels.values()), signatures=list(found_signatures.values()),
+                     activity=[entry for _, entry in sorted(trace.public_activity.items())],
+                     query_context=QueryContext(default_order=default_order, queried_orders=list(queried_orders.values())),
+                     handoff_preview=preview)
 
 
 def read_ai_observability(db: Session, user: Account, number: str | None) -> dict:

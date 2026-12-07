@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -28,12 +30,34 @@ class BuyerTicket(TicketSummary):
     events: list[TicketEventView]
 
 
+class BuyerTicketSummary(TicketSummary):
+    product: str
+    tracking_number: str
+    title: str
+    created_at: str | None
+    unread_reply: bool
+    updated_at: str | None
+    latest_reply: str | None
+
+
+class BuyerTicketDetail(BuyerTicketSummary):
+    events: list[TicketEventView]
+    submitted_question: str | None = None
+    issue_type: str
+    source: str | None
+    shipment_status: str
+    reopen_pending: bool
+
+
 class SupportTicket(BuyerTicket):
     """客服可核对的原话、AI 证据和完整工单记录。"""
 
     investigation_id: str | None = None
     question: str | None = None
     evidence: dict | None = None
+    title: str
+    issue_type: str
+    reopen_pending: bool
 
 
 class PublishFeedback(BaseModel):
@@ -41,3 +65,46 @@ class PublishFeedback(BaseModel):
 
     report_id: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=1500)
+
+
+class TicketMessage(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=1500)
+
+
+class TicketDraft(TicketMessage):
+    title: str = Field(min_length=1, max_length=80)
+    issue_type: Literal['签收核实', '物流异常', '包裹破损', '订单问题', '其他订单问题']
+
+
+class LegacyTicketConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CreateTicket(TicketDraft):
+    order_number: str = Field(min_length=1, max_length=64)
+
+
+class SupportTicketSummary(TicketSummary):
+    reopen_pending: bool
+
+
+class SupportMessage(TicketMessage):
+    action: Literal['reply', 'complete', 'close']
+
+
+class ReopenDecision(TicketMessage):
+    approve: bool
+
+
+class TicketReadMark(BaseModel):
+    event_id: int = Field(gt=0)
+
+
+class TicketNotification(BaseModel):
+    ticket_id: int
+    event_id: int
+    kind: str
+    title: str
+    occurred_at: str
+    unread: bool

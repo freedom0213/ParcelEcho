@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
-from app.auth.dependencies import ConfigurationManager, Database, SupportAccount
+from app.auth.dependencies import Database, SupportAccount
 from . import service
 from .preview import render_preview
 from .schemas import ActivationRequest, DraftRequest, DraftResult, PreviewRequest, PreviewResult, TemplateView, VersionView
@@ -26,7 +26,7 @@ def versions(key: str, user: SupportAccount, db: Database, offset: Offset = 0, l
 
 @router.post("/{key}/versions", response_model=DraftResult, status_code=201,
              responses={200: {"model": DraftResult, "description": "内容相同，复用已有版本"}})
-def save_draft(key: str, data: DraftRequest, user: ConfigurationManager, db: Database, response: Response):
+def save_draft(key: str, data: DraftRequest, user: SupportAccount, db: Database, response: Response):
     """保存不可变版本，等管理者试跑和发布。"""
     result = service.create_draft(db, user, key, data.content)
     if result.reused:
@@ -35,13 +35,13 @@ def save_draft(key: str, data: DraftRequest, user: ConfigurationManager, db: Dat
 
 
 @router.post("/{key}/preview", response_model=PreviewResult)
-def preview(key: str, data: PreviewRequest, user: ConfigurationManager, db: Database):
+def preview(key: str, data: PreviewRequest, user: SupportAccount, db: Database):
     """用指定版本和调用方提供的样例生成一次预览。"""
     item = service.get_version(db, key, data.version)
     return render_preview(key, item.content, data)
 
 
 @router.post("/{key}/activate", response_model=TemplateView)
-def activate(key: str, data: ActivationRequest, user: ConfigurationManager, db: Database):
+def activate(key: str, data: ActivationRequest, user: SupportAccount, db: Database):
     """发布草稿或重新启用历史版本。"""
     return service.activate_version(db, user, key, data)

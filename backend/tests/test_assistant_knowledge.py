@@ -88,7 +88,6 @@ def read_context(client, number):
 
 @pytest.fixture
 def clients(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
     monkeypatch.setattr(service, "model_key", lambda: "test-key")
     app = create_app(tmp_path / "assistant-knowledge.db")
     with TestClient(app) as support, TestClient(app) as buyer:
@@ -196,7 +195,7 @@ def test_buyer_faq_uses_only_public_knowledge_and_keeps_order_tools(clients, mon
     tracking = buyer.post("/api/orders/PE-1001/messages", json={"message": "这单物流到哪了？"}).json()
     assert tracking["tools"] == ["query_tracking"]
     assert "search_logistics_faq" not in observed["tools"]
-    assert json.loads(tracking["answer"])["记录"][0]["节点"] == "城南分拨中心"
+    assert json.loads(tracking["answer"])["记录"][0]["节点"] == "上海青浦转运中心（模拟）"
     assert tracking["sources"] == []
     assert read_context(support, tracking["investigation_id"])["knowledge_status"] == "not_run"
 

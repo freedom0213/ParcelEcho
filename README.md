@@ -17,7 +17,7 @@ Set-Location -LiteralPath 'D:\Vibe-coding\E-commerce-multi-agent'
 
 | 演示账号 | 密码 | 预期结果 |
 |---|---|---|
-| buyer01（林禾） | ParcelDemo123 | 登录后进入买家首页，“我的订单”有 PE-1001 和 PE-1002。 |
+| buyer01（林禾） | ParcelDemo123 | 登录后进入买家首页，包含 PE-1001 至 PE-1005 五笔演示订单。 |
 | buyer02（周予） | ParcelDemo123 | 只有 PE-2001；直接打开 [PE-1001](http://127.0.0.1:8765/buyer/orders/PE-1001) 显示“订单不存在或不可见”。 |
 | support01（小舟） | ParcelDemo123 | 从客服入口登录后进入欢迎页，可直接打开工单管理，初始工单队列为空。 |
 
@@ -50,12 +50,12 @@ try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 ### 验收
 
 1. 启动服务后，用 `buyer01` 登录，打开 [PE-1001 便携手冲咖啡壶](http://127.0.0.1:8765/buyer/orders/PE-1001)。在项目根目录另开一个 PowerShell 窗口。
-2. 运行 `.\logistics.ps1 reset`，将这张演示订单恢复到“运输中 · 城南分拨中心”。页面应显示两条记录。
-3. 保持页面打开，运行 `.\logistics.ps1 advance`。详情页每两秒查询一次；时间线应增加“派送中 · 东桥配送站”，地图高亮移动到东桥配送站。两侧的事件时间均为 12 月 2 日 09:10。
-4. 再推进一次，应出现“驿站代收 · 星河驿站”（14:32）。刷新页面或重启服务后仍可看到四条记录。返回列表可以看到最新状态。
+2. 运行 `.\logistics.ps1 reset`，将这张演示订单恢复到“运输中 · 上海青浦转运中心”。时间线显示两条已发生记录，地图显示后续计划节点。
+3. 保持物流追踪页打开，运行 `.\logistics.ps1 advance`。页面会补齐苏州、合肥和信阳的模拟中转扫描，最新节点变为“派送中 · 罗山江淮配送点”。
+4. 再推进一次，运单阶段变为“待取件”，时间线出现“驿站代收 · 华北水利水电大学江淮校区菜鸟驿站”。地图终点使用校区点位。
 5. 可继续推进到同一驿站的取件记录。此时状态变为“已签收”，地图位置保持在驿站；在最后节点继续推进不会产生重复记录。再次运行 reset 即可复演。
 
-脚本默认只修改 PE-1001 的物流事件和订单状态。可用 `.\logistics.ps1 advance -Order PE-1002` 指定另一笔演示订单。高德提供在线底图，节点使用杭州的演示经纬度。标记代表最后一次有记录的地点，虚线连接已记录的节点。
+脚本默认只修改 PE-1001 的物流事件和订单状态。可用 `.\logistics.ps1 advance -Order PE-1002` 指定另一笔演示订单。高德提供在线底图，实线连接已扫描节点，浅色虚线连接已知的后续节点。卡车代表最近有坐标的扫描位置。PE-1003 可演示跨城运输，PE-1004 可演示上门签收，PE-1005 可演示运输异常。
 
 ## 第三阶段 · 用 AI 查物流
 
@@ -65,7 +65,7 @@ try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 2. 打开 PE-1001，点「问问这笔订单」，发送“这单现在运到哪里了？”。回复下方的「本次查询」应显示「查询物流」，答案应匹配订单详情的最新物流节点。
 3. 在同一个终端项目目录运行 `.\logistics.ps1 advance` 推进一步，再问一次。用 `.\logistics.ps1 reset` 可恢复起点。
 
-没有选择订单时，助手可以列出当前买家自己的订单以便确认。对话页保留本次打开期间的消息，切换关联订单会开始一轮新的对话。
+没有选择订单时，助手可以列出当前买家自己的订单以便确认。已完成的问答保存在本机数据库中，同一买家在不同浏览器登录后可读取同一份历史。回复生成时逐段显示，切换关联订单会开始新的会话。
 
 ## 第四阶段 · 验收签收争议
 
@@ -85,7 +85,7 @@ try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 ```
 
 5. 客服在「给买家的回复」填写「星河驿站已在 B-03 货架找到包裹，可以前往领取」，点击「发布回复」。买家回原订单点「刷新进度」，能看到这条回复和「待买家确认」。
-6. 买家点「确认已解决」，再点「确认结单」。两端刷新后显示「已解决」，订单物流仍显示原始的「驿站代收」。
+6. 买家点「确认已解决」，再点「确认结单」。两端刷新后显示「已解决」。运单仍是「待取件」，时间线保留「驿站代收」记录。
 
 可先用 `-Result missing` 验证另一条分支。客服发布「暂未找到」后，工单保持「核实中」，可以再用 `found` 模拟收到新的核实结果。每次复演可重新发起一次 AI 调查。
 
@@ -94,6 +94,30 @@ try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 买家打开自己的模拟订单，在时间线和小地图上查看包裹最近一次有记录的地点，直接就这笔订单向 AI 提问。调查会区分快递签收、驿站入库和本人取件。若记录显示“驿站代收”，助手可以继续查这张运单的入库记录；若缺少能说明去向的凭证，则向买家说明已确认的事实与待核实的问题。
 
 买家确认提交后，客服接手一张带有原话、证据和调查记录的工单。管理端可以查看当前生效的 AI 配置，并追踪每次工具调用。客服根据模拟驿站反馈发布进度，买家在原订单查看答复，确认问题解决后结单。
+
+## 知识库混合检索
+
+使用 Docker Desktop 在本机启动 Milvus 和 Ollama。片段原文和生效版本保留在 SQLite，Ollama 的 BGE-M3 生成向量，Milvus 存储和检索向量。应用用倒数排名融合（RRF）合并全文与向量结果。服务端再次核对版本和可见范围，旧版本或下架文档的向量不参与检索。
+
+```powershell
+docker compose -f compose.knowledge.yml up -d --wait
+docker compose -f compose.knowledge.yml exec ollama ollama pull bge-m3
+$env:KNOWLEDGE_MILVUS_URL = 'http://127.0.0.1:19530'
+.\start.ps1 -Setup
+```
+
+首次拉取模型需要联网。已有后端实例时，先停止该实例，再从设置了环境变量的 PowerShell 窗口启动。首次构建新版页面后，后续启动可省略 `-Setup`。客服端可以通过「知识库 → 检索测试」对比全文、向量和混合三种方式。工单草稿助手和买家公开 FAQ 默认使用混合检索。未设置 `KNOWLEDGE_MILVUS_URL` 时继续使用 SQLite 全文检索。启用后若向量服务故障，混合查询会退回全文检索，新版本发布会保留原生效版本并提示重试。
+
+已有 Windows 版 Ollama 时，也可用 `docker compose -f compose.knowledge.yml up -d --wait milvus` 仅启动 Milvus，然后用本机 Ollama 执行 `ollama pull bge-m3`。后端沿用默认的本机 Ollama 地址。
+
+首次启用混合检索或更换嵌入模型后，为已有的生效文档补建向量。在设置了同样环境变量的 PowerShell 中，从仓库根目录运行：
+
+```powershell
+Push-Location backend
+try { & .\.venv\Scripts\python.exe -m app.knowledge.indexing } finally { Pop-Location }
+```
+
+如需修改连接，可设置 `KNOWLEDGE_OLLAMA_URL`（默认 `http://127.0.0.1:11434`）、`KNOWLEDGE_EMBED_MODEL`（默认 `bge-m3`）、`KNOWLEDGE_EMBED_DIMENSION`（默认 `1024`）和 `KNOWLEDGE_MILVUS_TOKEN`（有鉴权时设置）。向量相似度下限由 `KNOWLEDGE_VECTOR_MIN_SIMILARITY` 控制，默认 `0.5`，可依据检索测试调整。如果多个 SQLite 数据库共用一个 Milvus 实例，应给每个库设置不同的 `KNOWLEDGE_MILVUS_COLLECTION` 前缀。文档发布或下架后 SQLite 会立即切换检索范围，Milvus 中的历史向量仍会保留。
 
 ## 开发计划
 

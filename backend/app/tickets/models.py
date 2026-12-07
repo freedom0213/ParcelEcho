@@ -32,3 +32,16 @@ class TicketEvent(Base):
     occurred_at: Mapped[str]
     outcome: Mapped[str | None]
     source_report_id: Mapped[int | None] = mapped_column(ForeignKey("ticket_events.id"), unique=True)
+
+
+class TicketForm(Base):
+    __tablename__ = "ticket_forms"
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    title: Mapped[str]
+    issue_type: Mapped[str]
+
+
+class TicketRead(Base):
+    __tablename__ = "ticket_reads"
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("ticket_events.id"))

@@ -18,7 +18,7 @@ const matching = computed(() => {
   const needle = query.value.trim().toLowerCase().replace(/^#/, '')
   return tickets.value.filter(ticket => {
     const matchesStatus = status.value === '待处理'
-      ? ['待核实', '核实中'].includes(ticket.status)
+      ? ticket.reopen_pending || ['待核实', '核实中'].includes(ticket.status)
       : !status.value || ticket.status === status.value
     return matchesStatus && (!needle || String(ticket.id).includes(needle) || ticket.order_number.toLowerCase().includes(needle))
   })

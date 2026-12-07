@@ -2,7 +2,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Form, Path, Query, Response, UploadFile
 
-from app.auth.dependencies import ConfigurationManager as Manager
 from app.auth.dependencies import Database, SupportAccount as Staff
 from . import service
 from .schemas import Audience, ChunkPage, DocumentView, ImportResult, PublishVersion, SearchRequest, SearchResult, VersionView
@@ -31,7 +30,7 @@ def documents(user: Staff, db: Database, offset: Offset = 0, limit: Limit = 20):
 @router.post("/documents", response_model=ImportResult, status_code=201,
              responses={200: {"model": ImportResult, "description": "已存在相同内容，复用已有版本"}})
 def import_document(file: UploadFile, title: Annotated[str, Form(min_length=1, max_length=160)],
-                    user: Manager, db: Database, response: Response,
+                    user: Staff, db: Database, response: Response,
                     audience: Annotated[Audience, Form()] = "support_internal"):
     """导入 UTF-8 Markdown 或 TXT 并生成草稿版本。"""
     upload = service.read_upload(file.filename, file.file)
@@ -53,7 +52,7 @@ def versions(document_id: Identifier, user: Staff, db: Database, offset: Offset 
 
 @router.post("/documents/{document_id}/versions", response_model=ImportResult, status_code=201,
              responses={200: {"model": ImportResult, "description": "已存在相同内容，复用已有版本"}})
-def import_version(document_id: Identifier, file: UploadFile, user: Manager, db: Database, response: Response):
+def import_version(document_id: Identifier, file: UploadFile, user: Staff, db: Database, response: Response):
     """导入新草稿，保留当前生效版本。"""
     upload = service.read_upload(file.filename, file.file)
     result = service.import_version(db, user, document_id, upload)
@@ -70,12 +69,12 @@ def chunks(document_id: Identifier, version: Identifier, user: Staff, db: Databa
 
 
 @router.post("/documents/{document_id}/versions/{version}/publish", response_model=DocumentView)
-def publish(document_id: Identifier, version: Identifier, data: PublishVersion, user: Manager, db: Database):
+def publish(document_id: Identifier, version: Identifier, data: PublishVersion, user: Staff, db: Database):
     """核对当前生效版本号后，切换本次发布的版本。"""
     return service.publish_version(db, user, document_id, version, data.expected_active_version)
 
 
 @router.post("/documents/{document_id}/archive", response_model=DocumentView)
-def archive(document_id: Identifier, user: Manager, db: Database):
+def archive(document_id: Identifier, user: Staff, db: Database):
     """下架文档并保留版本及片段供追溯。"""
     return service.archive_document(db, user, document_id)

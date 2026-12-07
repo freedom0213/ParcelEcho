@@ -7,7 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.auth.service import COOKIE_NAME, login
 from app.core.database import Base
-from app.core.migrations import ASSISTANT_CONTEXT_REVISION, KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, revisions
+from app.core.migrations import (
+    ASSISTANT_CONTEXT_REVISION, BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION,
+    KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, TICKET_WORKFLOW_REVISION, revisions,
+)
 from app.knowledge.chunking import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS
 from app.knowledge.search_index import SEARCH_REVISION
 from app.knowledge.service import MAX_FILE_BYTES
@@ -37,8 +40,7 @@ def publish(client, document, version, expected):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
+def client(tmp_path):
     with TestClient(create_app(tmp_path / "knowledge.db")) as http:
         sign_in(http)
         yield http
@@ -140,16 +142,18 @@ def test_invalid_upload_does_not_create_document(client, filename, content, expe
     assert client.get(DOCUMENTS).json() == []
 
 
-def test_anonymous_buyer_and_non_manager_have_limited_access(client, monkeypatch):
+def test_support_can_manage_documents_and_buyer_cannot(client):
     document = f"{DOCUMENTS}/{upload(client).json()['document']['id']}"
-    monkeypatch.delenv("KNOWLEDGE_MANAGERS")
     assert client.get(f"{document}/versions/1/chunks").status_code == 200
-    assert upload(client).status_code == 403
+    assert client.get("/api/auth/me").json()["can_manage_configuration"] is True
+    assert upload(client).status_code == 200
+    assert publish(client, document, 1, None).status_code == 200
+    assert client.post(f"{document}/archive").status_code == 200
+
+    sign_in(client, "buyer01")
+    assert client.get("/api/auth/me").json()["can_manage_configuration"] is False
     assert publish(client, document, 1, None).status_code == 403
     assert client.post(f"{document}/archive").status_code == 403
-
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "buyer01")
-    sign_in(client, "buyer01")
     assert client.get(DOCUMENTS).status_code == 403
     assert upload(client).status_code == 403
     client.post("/api/auth/logout")
@@ -167,9 +171,8 @@ def test_concurrent_upload_reuses_version(client):
     assert {result.json()["version"]["version"] for result in results} == {2}
 
 
-def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path, monkeypatch):
+def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
     # 模拟升级前已运行的数据库，只有原有业务表和一条未结工单。
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
     path = tmp_path / "legacy.db"
     engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine, tables=[
@@ -199,6 +202,7 @@ def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path, monkeypa
         with http.app.state.sessions() as db:
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
+                BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
             }
 
 
@@ -286,8 +290,7 @@ def test_two_character_search_and_empty_or_invalid_query(client):
     assert client.post(SEARCH, json={"query": "丢件", "limit": 21}).status_code == 422
 
 
-def test_search_migration_backfills_existing_published_version(tmp_path, monkeypatch):
-    monkeypatch.setenv("KNOWLEDGE_MANAGERS", "support01")
+def test_search_migration_backfills_existing_published_version(tmp_path):
     path = tmp_path / "before-search.db"
     with TestClient(create_app(path)) as http:
         sign_in(http)
@@ -310,4 +313,5 @@ def test_search_migration_backfills_existing_published_version(tmp_path, monkeyp
         with http.app.state.sessions() as db:
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
+                BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
             }

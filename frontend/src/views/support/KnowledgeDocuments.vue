@@ -4,16 +4,16 @@ import { api } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TableCell from '../../components/tailadmin/ui/table/TableCell.vue'
 import ResourceTable from './ResourceTable.vue'
-import { audienceName, canManage, documents, library, type KnowledgeDoc } from './knowledge'
+import { audienceName, documents, library, type KnowledgeDoc } from './knowledge'
 const list = (offset: number, limit: number) => api<KnowledgeDoc[]>(documents + '?offset=' + offset + '&limit=' + limit)
 </script>
 <template>
   <article class="support-page">
     <header class="support-page-head"><h1>知识文档</h1>
-      <Button v-if="canManage" :as="RouterLink" to="/manage/knowledge/import">导入文档</Button>
+      <Button :as="RouterLink" to="/manage/knowledge/import">导入文档</Button>
     </header>
     <ResourceTable title="文档目录" :columns="['文档名称', '可见范围', '发布状态', '操作']" :load="list"
-      :row-key="row => row.id" empty="还没有知识文档。管理员可导入 Markdown 或 TXT 文件。">
+      :row-key="row => row.id" empty="还没有知识文档。可导入 Markdown 或 TXT 文件。">
       <template #default="{ row }">
         <TableCell is-header scope="row">{{ row.title }}</TableCell>
         <TableCell>{{ audienceName(row.audience) }}</TableCell>

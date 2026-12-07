@@ -49,7 +49,9 @@ def test_login_entry_does_not_create_or_rotate_session_for_wrong_role(client, us
 
 def test_buyer_ownership(client):
     sign_in(client, "buyer01")
-    assert {o["number"] for o in client.get("/api/orders").json()} == {"PE-1001", "PE-1002"}
+    assert {o["number"] for o in client.get("/api/orders").json()} == {
+        "PE-1001", "PE-1002", "PE-1003", "PE-1004", "PE-1005",
+    }
     assert client.get("/api/orders/PE-1001").json()["tracking_number"] == "YD-5308"
     assert client.get("/api/support/tickets").status_code == 403
     sign_in(client, "buyer02")

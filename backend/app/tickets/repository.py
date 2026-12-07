@@ -2,7 +2,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.assistant.models import InvestigationHandoff
-from .models import Ticket, TicketCase, TicketEvent
+from app.orders.models import Order
+from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 
 
 def list_tickets(db: Session) -> list[Ticket]:
@@ -10,9 +11,38 @@ def list_tickets(db: Session) -> list[Ticket]:
     return list(db.scalars(select(Ticket).order_by(Ticket.id.desc())))
 
 
+def tickets_awaiting_reopen(db: Session) -> set[int]:
+    decisions = select(TicketEvent.ticket_id, TicketEvent.kind).where(
+        TicketEvent.kind.in_(("reopen_requested", "reopened", "reopen_rejected")),
+    ).order_by(TicketEvent.id)
+    latest = {ticket_id: kind for ticket_id, kind in db.execute(decisions)}
+    return {ticket_id for ticket_id, kind in latest.items() if kind == "reopen_requested"}
+
+
 def order_tickets(db: Session, number: str) -> list[Ticket]:
     """按订单读取已有工单。调用方先校验订单归属。"""
     return list(db.scalars(select(Ticket).where(Ticket.order_number == number).order_by(Ticket.id.desc())))
+
+
+def buyer_ticket_rows(db: Session, buyer_id: int, number: str | None = None):
+    query = (select(Ticket, Order, TicketForm, TicketRead.event_id).join(Order, Ticket.order_number == Order.number)
+             .outerjoin(TicketForm, TicketForm.ticket_id == Ticket.id).outerjoin(TicketRead, TicketRead.ticket_id == Ticket.id)
+             .where(Order.buyer_id == buyer_id))
+    if number:
+        query = query.where(Order.number == number)
+    return db.execute(query.order_by(Ticket.id.desc())).all()
+
+
+def public_events_by_ticket(db: Session, buyer_id: int, number: str | None = None) -> dict[int, list[TicketEvent]]:
+    query = select(TicketEvent).join(Ticket).join(Order, Ticket.order_number == Order.number).where(
+        Order.buyer_id == buyer_id, TicketEvent.kind != "station_report",
+    )
+    if number:
+        query = query.where(Order.number == number)
+    events: dict[int, list[TicketEvent]] = {}
+    for event in db.scalars(query.order_by(TicketEvent.id)):
+        events.setdefault(event.ticket_id, []).append(event)
+    return events
 
 
 def ticket_by_investigation(db: Session, number: str) -> Ticket | None:

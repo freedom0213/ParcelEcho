@@ -6,7 +6,7 @@ import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TableCell from '../../components/tailadmin/ui/table/TableCell.vue'
 import ResourceTable from './ResourceTable.vue'
 import SupportDialog from './SupportDialog.vue'
-import { canManage, prompts, useRequest, type Template, type PromptVersion } from './knowledge'
+import { prompts, useRequest, type Template, type PromptVersion } from './knowledge'
 
 const props = defineProps<{ scene: string }>()
 const path = prompts + '/' + encodeURIComponent(props.scene)
@@ -59,7 +59,7 @@ function submit() {
   <article class="support-page">
     <header class="support-page-head"><div><h1>{{ template?.label || '场景版本' }}</h1><p v-if="template">当前生效 · v{{ template.active_version }}</p></div>
       <div class="support-actions"><Button :as="RouterLink" to="/manage/prompts" variant="outline">返回场景</Button>
-        <Button variant="outline" :disabled="busy" @click="load">刷新</Button><Button v-if="template && canManage" @click="open('write')">新建草稿</Button></div>
+        <Button variant="outline" :disabled="busy" @click="load">刷新</Button><Button v-if="template" @click="open('write')">新建草稿</Button></div>
     </header>
     <p v-if="error && !mode" class="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
     <ResourceTable v-if="template" :key="revision" title="版本记录" :columns="['版本', '状态', '创建时间', '操作']" :load="list" :row-key="row => row.version" empty="尚无版本。">
@@ -67,8 +67,8 @@ function submit() {
         <TableCell><span class="ticket-badge" :data-tone="row.version === template.active_version ? 'green' : 'blue'">{{ row.version === template.active_version ? '生效中' : row.published_at ? '历史发布' : '草稿' }}</span></TableCell>
         <TableCell>{{ ticketTime(row.created_at) }}</TableCell><TableCell><div class="support-actions">
           <Button size="xs" variant="outline" @click="open('read', row)">查看内容</Button>
-          <template v-if="canManage"><Button size="xs" variant="outline" @click="open('preview', row)">试跑</Button>
-            <Button v-if="row.version !== template.active_version" size="xs" variant="outline" @click="open('activate', row)">启用</Button></template>
+          <Button size="xs" variant="outline" @click="open('preview', row)">试跑</Button>
+          <Button v-if="row.version !== template.active_version" size="xs" variant="outline" @click="open('activate', row)">启用</Button>
         </div></TableCell>
       </template>
     </ResourceTable>
@@ -83,7 +83,7 @@ function submit() {
       <p v-else>将此场景从 v{{ template?.active_version }} 切换为 v{{ selected?.version }}。后续请求会使用这个版本。</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <template #actions>
-        <Button v-if="mode === 'read' && canManage" @click="open('write', selected)">基于此版新建</Button>
+        <Button v-if="mode === 'read'" @click="open('write', selected)">基于此版新建</Button>
         <Button v-if="mode === 'write' || mode === 'preview'" type="submit" form="prompt-form" :disabled="busy || !(mode === 'write' ? content.trim() : sample.trim())">{{ busy ? '处理中…' : mode === 'write' ? '保存草稿' : '生成预览' }}</Button>
         <Button v-if="mode === 'activate'" :disabled="busy" @click="submit">确认启用</Button>
       </template>

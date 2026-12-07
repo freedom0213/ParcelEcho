@@ -42,3 +42,24 @@ class AssistantRunContext(Base):
     knowledge_status: Mapped[str]
     knowledge_elapsed_ms: Mapped[int]
     sources: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class BuyerConversation(Base):
+    __tablename__ = "buyer_conversations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    buyer_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    order_number: Mapped[str | None] = mapped_column(ForeignKey("orders.number"))
+    title: Mapped[str]
+    revision: Mapped[int] = mapped_column(default=0)
+    updated_at: Mapped[str]
+    deleted_at: Mapped[str | None]
+
+
+class BuyerExchange(Base):
+    __tablename__ = "buyer_conversation_exchanges"
+
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("buyer_conversations.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    question: Mapped[str]
+    reply: Mapped[dict] = mapped_column(JSON)

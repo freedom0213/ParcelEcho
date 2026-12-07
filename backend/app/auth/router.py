@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Response
 
 from . import service
-from .dependencies import CurrentAccount, Database, can_manage_configuration
+from .dependencies import CurrentAccount, Database
 from .schemas import AccountInfo, LoginInput, SessionInfo
 
 router = APIRouter(prefix="/api/auth", tags=["身份"])
@@ -23,7 +23,7 @@ def login(data: LoginInput, request: Request, response: Response, db: Database):
 def me(user: CurrentAccount):
     """刷新页面时恢复账号身份。"""
     return SessionInfo(**AccountInfo.model_validate(user).model_dump(),
-                       can_manage_configuration=can_manage_configuration(user))
+                       can_manage_configuration=user.role == "support")
 
 
 @router.post("/logout", status_code=204)

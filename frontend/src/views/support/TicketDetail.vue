@@ -12,6 +12,8 @@ const emit = defineEmits<{ close: [] }>()
 const ticket = ref<SupportTicket>()
 const draft = ref('')
 const selected = ref<number>()
+const replyAction = ref<'reply' | 'complete' | 'close'>('reply')
+const reopenDecision = ref<'approve' | 'reject'>('approve')
 const pending = ref(false)
 const error = ref('')
 const assistantOpen = ref(false)
@@ -59,13 +61,19 @@ const canInsert = computed(() => generated.value && ticket.value?.status === '�
 function insertGenerated() {
   if (canInsert.value && generated.value) { draft.value = generated.value.draft; replyInput.value?.focus() }
 }
-async function request(action?: 'start' | 'feedback') {
+async function request(action?: 'start' | 'feedback' | 'reopen') {
   if (pending.value) return
   pending.value = true
   error.value = ''
   try {
     if (action === 'feedback') {
-      ticket.value = await api<SupportTicket>(path + '/feedback', { report_id: selected.value, text: draft.value.trim() })
+      ticket.value = selected.value
+        ? await api<SupportTicket>(path + '/feedback', { report_id: selected.value, text: draft.value.trim() })
+        : await api<SupportTicket>(path + '/messages', { action: replyAction.value, text: draft.value.trim() })
+      draft.value = ''
+      replyAction.value = 'reply'
+    } else if (action === 'reopen') {
+      ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: draft.value.trim() })
       draft.value = ''
     } else {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
@@ -80,7 +88,7 @@ onMounted(() => request())
 
 <template>
   <SupportDialog :title="'工单 #' + id" ticket :wide="assistantOpen"
-    :description="ticket && '关联订单 ' + ticket.order_number" @close="emit('close')">
+    :description="ticket && ticket.title + ' · ' + ticket.order_number" @close="emit('close')">
     <template #badge>
       <span v-if="ticket" class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
     </template>
@@ -95,7 +103,7 @@ onMounted(() => request())
     <div v-if="ticket" class="support-detail" :class="{ 'with-assistant': assistantOpen }">
       <div class="support-detail-main">
       <section class="support-card support-detail-card">
-        <h2>买家反馈</h2>
+        <h2>买家反馈 <small>{{ ticket.issue_type }}</small></h2>
         <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
       </section>
       <section class="support-card support-detail-card">
@@ -131,26 +139,46 @@ onMounted(() => request())
             <p>{{ report.text }}</p>
           </li>
         </ul>
-        <form v-if="ticket.status === '核实中' && readyReports.length" @submit.prevent="request('feedback')">
-          <label>依据的反馈
-            <select v-model="selected" :disabled="pending">
-              <option v-for="report in readyReports" :key="report.id" :value="report.id">{{ report.text }}</option>
-            </select>
-          </label>
-          <label for="support-reply">给买家的回复
-            <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
-          </label>
-          <Button type="submit" :disabled="pending || !draft.trim() || !selected">发布回复</Button>
-        </form>
       </section>
       <section class="support-card support-detail-card">
         <h2>买家可见的处理进度</h2>
         <ol v-if="published.length" class="ticket-timeline">
           <li v-for="event in published" :key="event.id">
-            <small>{{ ticketTime(event.occurred_at) }}</small><p class="ticket-reply">{{ event.text }}</p>
+            <small>{{ event.kind === 'buyer_message' ? '买家留言 · ' : event.kind === 'reply' ? '客服回复 · ' : '' }}{{ ticketTime(event.occurred_at) }}</small><p class="ticket-reply">{{ event.text }}</p>
           </li>
         </ol>
         <p v-else class="muted">暂无公开处理进度。</p>
+        <form v-if="ticket.status === '核实中'" @submit.prevent="request('feedback')">
+          <label v-if="readyReports.length">依据的反馈
+            <select v-model="selected" :disabled="pending">
+              <option :value="undefined">直接回复</option>
+              <option v-for="report in readyReports" :key="report.id" :value="report.id">{{ report.text }}</option>
+            </select>
+          </label>
+          <label v-if="!selected">处理方式
+            <select v-model="replyAction" :disabled="pending">
+              <option value="reply">回复并请买家补充</option>
+              <option value="complete">提供处理结果，等待买家确认</option>
+              <option value="close">说明原因并关闭工单</option>
+            </select>
+          </label>
+          <label for="support-reply">给买家的回复
+            <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
+          </label>
+          <Button type="submit" :disabled="pending || !draft.trim()">发布回复</Button>
+        </form>
+        <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
+        <form v-else-if="ticket.reopen_pending" @submit.prevent="request('reopen')">
+          <label>重新开启审核
+            <select v-model="reopenDecision" :disabled="pending">
+              <option value="approve">批准重新开启</option><option value="reject">拒绝申请</option>
+            </select>
+          </label>
+          <label for="reopen-decision">审核说明
+            <textarea id="reopen-decision" v-model="draft" maxlength="1500" rows="3" :disabled="pending"></textarea>
+          </label>
+          <Button type="submit" :disabled="pending || !draft.trim()">提交审核结果</Button>
+        </form>
       </section>
       </div>
       <aside v-show="assistantOpen" id="ticket-assistant" class="support-card support-assistant" aria-labelledby="assistant-title">

@@ -21,9 +21,11 @@ def lookup_knowledge(sessions: sessionmaker, trace: RunTrace, query: str, *,
     if len(query) >= 2:
         try:
             with sessions() as db:
-                _, chunks = retrieve_chunks(db, SearchRequest(query=query, audience=audience, limit=3))
+                _, vector_status, chunks = retrieve_chunks(db, SearchRequest(query=query, audience=audience, limit=3))
             if chunks:
                 status = "matched"
+            elif vector_status == "unavailable":
+                status = "unavailable"
         except HTTPException as error:
             if error.status_code != 422:
                 raise

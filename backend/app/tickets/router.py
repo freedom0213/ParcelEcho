@@ -2,15 +2,18 @@ from fastapi import APIRouter
 
 from app.auth.dependencies import CurrentAccount, Database
 from . import service
-from .schemas import BuyerTicket, PublishFeedback, SupportTicket, TicketSummary
+from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
+                      PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
+                      TicketMessage, TicketNotification, TicketReadMark)
 
 router = APIRouter(prefix="/api", tags=["人工核实"])
 
 
 @router.post("/investigations/{number}/ticket", response_model=BuyerTicket)
-def submit_ticket(number: str, user: CurrentAccount, db: Database):
+def submit_ticket(number: str, user: CurrentAccount, db: Database,
+                  draft: TicketDraft | LegacyTicketConfirmation | None = None):
     """确认提交一次已有调查。"""
-    return service.submit_ticket(db, user, number)
+    return service.submit_ticket(db, user, number, draft if isinstance(draft, TicketDraft) else None)
 
 
 @router.get("/orders/{number}/tickets", response_model=list[BuyerTicket])
@@ -25,7 +28,42 @@ def confirm_resolution(ticket_id: int, user: CurrentAccount, db: Database):
     return service.confirm_resolution(db, user, ticket_id)
 
 
-@router.get("/support/tickets", response_model=list[TicketSummary])
+@router.get("/buyer/tickets", response_model=list[BuyerTicketSummary])
+def list_buyer_tickets(user: CurrentAccount, db: Database, order: str | None = None):
+    return service.list_buyer_tickets(db, user, order)
+
+
+@router.get("/buyer/tickets/{ticket_id}", response_model=BuyerTicketDetail)
+def buyer_ticket_detail(ticket_id: int, user: CurrentAccount, db: Database):
+    return service.buyer_ticket_detail(db, user, ticket_id)
+
+
+@router.post("/buyer/tickets", response_model=BuyerTicketDetail, status_code=201)
+def create_ticket(data: CreateTicket, user: CurrentAccount, db: Database):
+    return service.create_ticket(db, user, data)
+
+
+@router.post("/buyer/tickets/{ticket_id}/messages", response_model=BuyerTicketDetail)
+def buyer_message(ticket_id: int, data: TicketMessage, user: CurrentAccount, db: Database):
+    return service.buyer_message(db, user, ticket_id, data.text)
+
+
+@router.post("/buyer/tickets/{ticket_id}/reopen", response_model=BuyerTicketDetail)
+def request_reopen(ticket_id: int, data: TicketMessage, user: CurrentAccount, db: Database):
+    return service.request_reopen(db, user, ticket_id, data.text)
+
+
+@router.post("/buyer/tickets/{ticket_id}/read", status_code=204)
+def mark_read(ticket_id: int, data: TicketReadMark, user: CurrentAccount, db: Database):
+    service.mark_read(db, user, ticket_id, data.event_id)
+
+
+@router.get("/buyer/ticket-notifications", response_model=list[TicketNotification])
+def buyer_notifications(user: CurrentAccount, db: Database):
+    return service.buyer_notifications(db, user)
+
+
+@router.get("/support/tickets", response_model=list[SupportTicketSummary])
 def list_tickets(user: CurrentAccount, db: Database):
     """返回客服可见的工单列表。"""
     return service.list_tickets(db, user)
@@ -47,3 +85,13 @@ def start_review(ticket_id: int, user: CurrentAccount, db: Database):
 def publish_feedback(ticket_id: int, data: PublishFeedback, user: CurrentAccount, db: Database):
     """发布由买家查看的处理进度或结论。"""
     return service.publish_feedback(db, user, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/messages", response_model=SupportTicket)
+def support_message(ticket_id: int, data: SupportMessage, user: CurrentAccount, db: Database):
+    return service.support_message(db, user, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/reopen", response_model=SupportTicket)
+def decide_reopen(ticket_id: int, data: ReopenDecision, user: CurrentAccount, db: Database):
+    return service.decide_reopen(db, user, ticket_id, data)

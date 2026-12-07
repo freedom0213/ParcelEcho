@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
@@ -10,10 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.auth.models import Account
 from .chunking import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS, Chunk, split_document
+from .indexing import version_texts
 from .models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from .schemas import Audience, ChunkPage, ChunkView, ImportResult
+from .vectors import VectorUnavailable, configured_index
 
 MAX_FILE_BYTES = 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -149,19 +153,42 @@ def import_version(db: Session, user: Account, document_id: int, upload: Importe
     return _save_version(db, document, user, upload, (latest or 0) + 1)
 
 
-def publish_version(db: Session, user: Account, document_id: int, version: int,
-                    expected_active_version: int | None) -> KnowledgeDocument:
-    db.execute(text("BEGIN IMMEDIATE"))
+def _check_publish(db: Session, document_id: int, version: int,
+                   expected_active_version: int | None) -> tuple[KnowledgeDocument, KnowledgeVersion]:
     document = get_document(db, document_id)
     _require_unarchived(document)
     item = get_version(db, document_id, version)
+    if document.active_version not in (version, expected_active_version):
+        raise HTTPException(409, "生效版本已变化，请刷新后再发布")
+    return document, item
+
+
+def publish_version(db: Session, user: Account, document_id: int, version: int,
+                    expected_active_version: int | None) -> KnowledgeDocument:
+    document, item = _check_publish(db, document_id, version, expected_active_version)
     if document.active_version == version:
         return document
-    if document.active_version != expected_active_version:
-        raise HTTPException(409, "生效版本已变化，请刷新后再发布")
+    user_id = user.id
+    try:
+        vectors = configured_index()
+        if vectors is not None:
+            version_id = item.id
+            chunks = version_texts(db, version_id, document.title)
+            db.rollback()
+            vectors.index_version(version_id, chunks)
+    except VectorUnavailable as error:
+        logger.warning("knowledge_vector_publish_failed document=%s version=%s reason=%s", document_id, version, error)
+        raise HTTPException(503, "向量索引写入失败，文档未发布。请稍后重试。") from None
+
+    # 外部索引写入时不持有 SQLite 写锁。切换前重新核对当前版本，解决并发发布和下架。
+    db.execute(text("BEGIN IMMEDIATE"))
+    db.expire_all()
+    document, item = _check_publish(db, document_id, version, expected_active_version)
+    if document.active_version == version:
+        return document
     document.active_version = version
     item.published_at = _now()
-    item.published_by = user.id
+    item.published_by = user_id
     db.commit()
     return document
 

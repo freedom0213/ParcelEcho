@@ -1,16 +1,22 @@
 type Coordinate = [number, number]
 export type Overlay = object
+type Bounds = object
 export interface MapInstance {
   add(overlays: Overlay[]): void
   remove(overlays: Overlay[]): void
   setFitView(overlays: Overlay[], immediate: boolean, padding: number[], maxZoom: number): void
   setCenter(position: Coordinate): void
-  on(event: 'complete', callback: () => void): void
+  panTo(position: Coordinate, duration?: number): void
+  setBounds(bounds: Bounds, immediate?: boolean, padding?: number[]): void
+  lngLatToContainer(position: Coordinate): { getX(): number; getY(): number }
+  getZoom(): number
+  on(event: 'complete' | 'mapmove' | 'moveend' | 'zoomchange' | 'zoomend' | 'click', callback: () => void): void
   destroy(): void
 }
 export interface Amap {
+  Bounds: new (southWest: Coordinate, northEast: Coordinate) => Bounds
   Map: new (container: HTMLElement, options: object) => MapInstance
-  Marker: new (options: { position: Coordinate; title?: string }) => Overlay
+  Marker: new (options: { position: Coordinate; title?: string; content?: HTMLElement; anchor?: 'bottom-center' | 'center' }) => Overlay
   Polyline: new (options: { path: Coordinate[]; strokeColor: string; strokeWeight: number; strokeStyle: string }) => Overlay
 }
 

@@ -4,6 +4,7 @@ import { api, ApiError, money, type TrackingView } from '../../api/client'
 import ShipmentMap from '../../components/ShipmentMap.vue'
 import TrackingTimeline from '../../components/TrackingTimeline.vue'
 import OrderTicketProgress from '../../components/OrderTicketProgress.vue'
+import BuyerWorkspace from './BuyerWorkspace.vue'
 
 const props = defineProps<{ number: string }>()
 const snapshot = ref<TrackingView | null>(null)
@@ -36,11 +37,16 @@ onMounted(refresh)
 onUnmounted(() => { active = false; window.clearTimeout(timer) })
 </script>
 
-<template><div class="page shipment">
-  <RouterLink to="/buyer/orders">← 我的订单</RouterLink>
+<template>
+<BuyerWorkspace :title="order?.product || '订单详情'" description="查看商品、运单和配送记录。">
+  <template #actions>
+    <RouterLink class="detail-link" to="/buyer/orders">← 返回订单列表</RouterLink>
+    <RouterLink v-if="order" class="detail-link" :to="{ path: '/buyer/tracking', query: { order: order.number } }">查看物流追踪</RouterLink>
+  </template>
+  <div class="shipment">
   <template v-if="snapshot && order">
     <header class="shipment-head">
-      <div><small>模拟订单 · {{ order.number }}</small><h1>{{ order.product }}</h1></div>
+      <small>模拟订单 · {{ order.number }}</small>
       <span class="status">{{ order.status }}</span>
     </header>
     <div class="summary"><div><small>承运方</small><b>{{ order.carrier }}</b></div>
@@ -61,15 +67,17 @@ onUnmounted(() => { active = false; window.clearTimeout(timer) })
   </template>
   <div v-else-if="error" role="alert" class="panel"><h2>{{ error }}</h2><p>请返回列表查看当前账号的订单。</p></div>
   <p v-else>正在读取订单和物流…</p>
-</div></template>
+  </div>
+</BuyerWorkspace>
+</template>
 
 <style scoped>
-.shipment { max-width:1240px; padding:clamp(20px,4vw,52px); }
-.shipment-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:24px 0 18px; }
-h1 { margin:4px 0 0; }.summary { display:flex; flex-wrap:wrap; gap:16px 42px; border-block:1px solid var(--line); padding:14px 0; }
+.shipment-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0 0 12px; }
+.detail-link { display:inline-flex; align-items:center; padding:7px 11px; border:1px solid #dfe6f2; border-radius:8px; background:#fff; color:#2443c0; text-decoration:none; font-size:13px; }
+.summary { display:flex; flex-wrap:wrap; gap:16px 42px; border-block:1px solid var(--line); padding:14px 0; }
 .summary small,.summary b { display:block; }.summary b { font-size:15px; }
 .tracking-grid { margin-top:24px; display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:clamp(18px,3vw,38px); }
 summary { color:var(--green); font-weight:600; cursor:pointer; }
 .ask-order { display:inline-block; margin-top:12px; font-weight:600; }
-@media(max-width:840px) { .tracking-grid { grid-template-columns:1fr; } }
+@container(max-width:700px) { .tracking-grid { grid-template-columns:1fr; } }
 </style>
