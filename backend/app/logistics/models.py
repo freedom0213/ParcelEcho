@@ -17,3 +17,10 @@ class TrackingEvent(Base):
     description: Mapped[str]
     map_x: Mapped[int | None]
     map_y: Mapped[int | None]
+
+
+class ShippingNotificationRead(Base):
+    __tablename__ = "shipping_notification_reads"
+
+    buyer_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    notification_id: Mapped[str] = mapped_column(primary_key=True)

@@ -86,6 +86,40 @@ def test_tracking_access(tmp_path):
         assert client.get(url).status_code == 403
 
 
+def test_shipping_notifications_follow_scans_and_keep_read_state(tmp_path):
+    path = tmp_path / "notifications.db"
+    url = "/api/buyer/logistics-notifications"
+    with TestClient(create_app(path)) as buyer, TestClient(create_app(path)) as other:
+        assert buyer.get(url).status_code == 401
+        sign_in(buyer, "buyer01")
+        initial = buyer.get(url).json()
+        assert {notice["status"] for notice in initial} == {"待取件", "已签收", "运输异常"}
+        assert all(notice["unread"] for notice in initial)
+        assert not any(notice["order_number"] == "PE-1001" for notice in initial)
+        sign_in(other, "buyer02")
+        assert {notice["order_number"] for notice in other.get(url).json()} == {"PE-2001"}
+        assert other.post(url + "/read", json={"ids": [initial[0]["id"]]}).status_code == 404
+        sign_in(other, "support01")
+        assert other.get(url).status_code == 403
+        assert other.post(url + "/read", json={"ids": [initial[0]["id"]]}).status_code == 403
+
+        ids = [notice["id"] for notice in initial]
+        assert buyer.post(url + "/read", json={"ids": [*ids, "f" * 64]}).status_code == 404
+        assert all(notice["unread"] for notice in buyer.get(url).json())
+        assert buyer.post(url + "/read", json={"ids": ids}).status_code == 204
+        assert buyer.post(url + "/read", json={"ids": ids}).status_code == 204
+        change(path, "advance")
+        assert all(notice["id"] in ids for notice in buyer.get(url).json())
+        change(path, "advance")
+
+    with TestClient(create_app(path)) as buyer:
+        sign_in(buyer, "buyer01")
+        unread, = [notice for notice in buyer.get(url).json() if notice["unread"]]
+        assert unread["order_number"] == "PE-1001" and unread["status"] == "待取件"
+        change(path, "reset")
+        assert buyer.get(url).json() == [{**notice, "unread": False} for notice in initial]
+
+
 def test_map_configuration_and_proxy(tmp_path, monkeypatch):
     """浏览器只获得 Web Key，代理固定向高德转发并保留后端安全密钥。"""
     import httpx

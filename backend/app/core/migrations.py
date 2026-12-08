@@ -7,6 +7,7 @@ from sqlalchemy.engine import Engine
 from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange
 from app.knowledge.models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.knowledge.search_index import SEARCH_REVISION, create_search_index
+from app.logistics.models import ShippingNotificationRead
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
 from app.tickets.models import TicketForm, TicketRead
@@ -23,7 +24,10 @@ BUYER_CONVERSATION_DELETE_REVISION = "0006_buyer_conversation_delete"
 BUYER_CONVERSATION_TABLES = (BuyerConversation.__table__, BuyerExchange.__table__)
 TICKET_WORKFLOW_REVISION = "0007_ticket_workflow"
 TICKET_WORKFLOW_TABLES = (TicketForm.__table__, TicketRead.__table__)
-MIGRATED_TABLES = KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES + TICKET_WORKFLOW_TABLES
+SHIPPING_NOTIFICATIONS_REVISION = "0008_shipping_notification_reads"
+SHIPPING_NOTIFICATION_TABLES = (ShippingNotificationRead.__table__,)
+MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
+                   + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES)
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -94,3 +98,6 @@ def initialize_schema(engine: Engine) -> None:
                 ) = 'missing'
             """)
             connection.execute(revisions.insert().values(revision=TICKET_WORKFLOW_REVISION, applied_at=datetime.now(timezone.utc)))
+        if SHIPPING_NOTIFICATIONS_REVISION not in applied:
+            Base.metadata.create_all(connection, tables=SHIPPING_NOTIFICATION_TABLES)
+            connection.execute(revisions.insert().values(revision=SHIPPING_NOTIFICATIONS_REVISION, applied_at=datetime.now(timezone.utc)))

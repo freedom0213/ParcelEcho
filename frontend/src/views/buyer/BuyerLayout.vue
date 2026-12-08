@@ -15,7 +15,7 @@ const navOpen = ref(false)
 const navToggle = ref<HTMLButtonElement>()
 const navClose = ref<HTMLButtonElement>()
 let compactNav: MediaQueryList | undefined
-const { notices, unread, loading: noticeLoading, error: noticeError, load: loadNotices, marking, markError, markAllRead } = provideBuyerNotifications()
+const { notices, unread, loading: noticeLoading, error: noticeError, load: loadNotices, marking, markError, markAllRead, markShippingRead } = provideBuyerNotifications()
 const navigation = [
   { label: '首页', icon: 'home', path: '/buyer/home' },
   { label: '我的订单', icon: 'box', path: '/buyer/orders' },
@@ -95,10 +95,10 @@ watch(() => route.fullPath, () => { closeMenus(); void closeNav() })
             <p v-else-if="!notices.length">{{ noticeLoading ? '正在读取通知…' : '暂无消息。' }}</p>
             <p v-if="markError" class="notice-error" role="alert">{{ markError }}</p>
             <ul v-if="notices.length" class="notice-list">
-              <li v-for="notice in notices.slice(0, 5)" :key="notice.event_id">
-                <RouterLink :to="{ path: '/buyer/tickets/' + notice.ticket_id }" :class="{ unread: notice.unread }" @click="closeMenus">
+              <li v-for="notice in notices.slice(0, 5)" :key="notice.key">
+                <RouterLink :to="notice.to" :class="{ unread: notice.unread }" @click="markShippingRead(notice); closeMenus()">
                   <span class="preview-title">{{ notice.title }}<small v-if="notice.unread" class="preview-unread">未读</small></span>
-                  <small>工单 #{{ notice.ticket_id }} · {{ notificationPresentation(notice).summary }}</small>
+                  <small>{{ notificationPresentation(notice).summary }}</small>
                   <time :datetime="notice.occurred_at">{{ ticketTime(notice.occurred_at) }}</time>
                 </RouterLink>
               </li>

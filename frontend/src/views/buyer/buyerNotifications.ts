@@ -1,6 +1,20 @@
 import { computed, inject, onMounted, onUnmounted, provide, ref, watch, type InjectionKey } from 'vue'
 import { api, buyerTicketNotificationVersion, type TicketNotification } from '../../api/client'
 
+interface ShippingNoticeData {
+  id: string
+  order_number: string
+  title: string
+  summary: string
+  status: string
+  occurred_at: string
+  unread: boolean
+}
+export type BuyerNotice = (
+  | (TicketNotification & { source: 'ticket' })
+  | (ShippingNoticeData & { source: 'shipping' })
+) & { key: string; to: string }
+
 const notificationsKey: InjectionKey<ReturnType<typeof provideBuyerNotifications>> = Symbol('buyerNotifications')
 
 const messageKinds: Record<string, { icon: string; tone: string; summary: string }> = {
@@ -12,12 +26,21 @@ const messageKinds: Record<string, { icon: string; tone: string; summary: string
 }
 const fallbackKind = { icon: 'ticket', tone: 'neutral', summary: '查看工单处理记录。' }
 
-export function notificationPresentation(notice: TicketNotification) {
-  return messageKinds[notice.kind] ?? fallbackKind
+export function notificationPresentation(notice: BuyerNotice) {
+  if (notice.source === 'shipping') {
+    const icon = notice.status === '运输异常' ? 'alert' : notice.status === '已签收' ? 'check' : 'box'
+    const tone = notice.status === '运输异常' ? 'amber' : notice.status === '已签收' ? 'green' : 'blue'
+    return { icon, tone, summary: notice.summary }
+  }
+  const presentation = messageKinds[notice.kind] ?? fallbackKind
+  return { ...presentation, summary: '工单 #' + notice.ticket_id + ' · ' + presentation.summary }
 }
 
 export function provideBuyerNotifications() {
-  const notices = ref<TicketNotification[]>([])
+  const tickets = ref<BuyerNotice[]>([])
+  const shipping = ref<BuyerNotice[]>([])
+  const notices = computed(() => [...tickets.value, ...shipping.value]
+    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)))
   const loading = ref(false)
   const error = ref(false)
   const loaded = ref(false)
@@ -38,14 +61,23 @@ export function provideBuyerNotifications() {
     request = (async () => {
       do {
         requestAgain = false
-        try {
-          const result = await api<TicketNotification[]>('/buyer/ticket-notifications')
-          notices.value = result.sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at) || b.event_id - a.event_id)
-          loaded.value = true
-          error.value = false
-        } catch {
-          error.value = true
+        const [ticketResult, shippingResult] = await Promise.allSettled([
+          api<TicketNotification[]>('/buyer/ticket-notifications'),
+          api<ShippingNoticeData[]>('/buyer/logistics-notifications'),
+        ])
+        if (ticketResult.status === 'fulfilled') {
+          tickets.value = ticketResult.value.map(item => ({
+            ...item, source: 'ticket', key: 'ticket-' + item.event_id, to: '/buyer/tickets/' + item.ticket_id,
+          }))
         }
+        if (shippingResult.status === 'fulfilled') {
+          shipping.value = shippingResult.value.map(item => ({
+            ...item, source: 'shipping', key: 'shipping-' + item.id,
+            to: '/buyer/tracking?order=' + encodeURIComponent(item.order_number),
+          }))
+        }
+        loaded.value ||= ticketResult.status === 'fulfilled' || shippingResult.status === 'fulfilled'
+        error.value = ticketResult.status === 'rejected' || shippingResult.status === 'rejected'
       } while (requestAgain)
     })().finally(() => {
       loading.value = false
@@ -54,20 +86,41 @@ export function provideBuyerNotifications() {
     return request
   }
 
+  async function markShippingRead(notice: BuyerNotice) {
+    if (notice.source !== 'shipping' || !notice.unread) return
+    try {
+      await api<void>('/buyer/logistics-notifications/read', { ids: [notice.id] })
+    } catch {
+      markError.value = '未能标记这条物流通知，可在消息中心重试。'
+    } finally {
+      await load(true)
+    }
+  }
+
   async function markAllRead() {
     if (marking.value || !unread.value) return
     marking.value = true
     markError.value = ''
     feedback.value = ''
     const cursors = new Map<number, number>()
+    const shippingIds: string[] = []
     for (const notice of notices.value) {
-      if (notice.unread) cursors.set(notice.ticket_id, Math.max(cursors.get(notice.ticket_id) ?? 0, notice.event_id))
+      if (!notice.unread) continue
+      if (notice.source === 'ticket') cursors.set(notice.ticket_id, Math.max(cursors.get(notice.ticket_id) ?? 0, notice.event_id))
+      else shippingIds.push(notice.id)
     }
     let failed = 0
     try {
       for (const [ticketId, eventId] of cursors) {
         try {
           await api<void>('/buyer/tickets/' + ticketId + '/read', { event_id: eventId })
+        } catch {
+          failed++
+        }
+      }
+      for (let index = 0; index < shippingIds.length; index += 200) {
+        try {
+          await api<void>('/buyer/logistics-notifications/read', { ids: shippingIds.slice(index, index + 200) })
         } catch {
           failed++
         }
@@ -92,7 +145,7 @@ export function provideBuyerNotifications() {
     window.clearInterval(timer)
   })
 
-  const state = { notices, unread, loading, error, loaded, load, marking, markError, feedback, markAllRead }
+  const state = { notices, unread, loading, error, loaded, load, marking, markError, feedback, markAllRead, markShippingRead }
   provide(notificationsKey, state)
   return state
 }

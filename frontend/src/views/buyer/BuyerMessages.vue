@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { TicketNotification } from '../../api/client'
 import BuyerIcon from './BuyerIcon.vue'
 import BuyerWorkspace from './BuyerWorkspace.vue'
-import { notificationPresentation, useBuyerNotifications } from './buyerNotifications'
+import { notificationPresentation, useBuyerNotifications, type BuyerNotice } from './buyerNotifications'
 
 const categories = [
   { id: 'all', label: '全部消息', icon: 'layers' },
@@ -12,16 +11,21 @@ const categories = [
   { id: 'ticket', label: '工单通知', icon: 'ticket' },
   { id: 'system', label: '系统消息', icon: 'message' },
 ] as const
-const { notices, unread, loading, error, loaded, load, marking, feedback, markError, markAllRead } = useBuyerNotifications()
+const { notices, unread, loading, error, loaded, load, marking, feedback, markError, markAllRead, markShippingRead } = useBuyerNotifications()
 const category = ref<typeof categories[number]['id']>('all')
 const current = computed(() => categories.find(item => item.id === category.value)!)
 const dateOptions = { timeZone: 'Asia/Shanghai' }
 const day = new Intl.DateTimeFormat('sv-SE', dateOptions)
 const time = new Intl.DateTimeFormat('zh-CN', { ...dateOptions, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const visible = computed(() => category.value === 'unread' ? notices.value.filter(notice => notice.unread)
-  : ['all', 'ticket'].includes(category.value) ? notices.value : [])
+const visible = computed(() => notices.value.filter(notice =>
+  category.value === 'all' || (category.value === 'unread' ? notice.unread : notice.source === category.value)))
+const unreadCounts = computed(() => ({
+  all: 0, unread: unread.value, system: 0,
+  ticket: notices.value.filter(notice => notice.unread && notice.source === 'ticket').length,
+  shipping: notices.value.filter(notice => notice.unread && notice.source === 'shipping').length,
+}))
 const groups = computed(() => {
-  const grouped = new Map<string, TicketNotification[]>()
+  const grouped = new Map<string, BuyerNotice[]>()
   for (const notice of visible.value) {
     const key = day.format(new Date(notice.occurred_at))
     const group = grouped.get(key)
@@ -45,7 +49,7 @@ onMounted(() => { void load() })
         <h2>消息分类</h2>
         <button v-for="item in categories" :key="item.id" type="button" :aria-pressed="category === item.id" @click="category = item.id">
           <BuyerIcon :name="item.icon" /> <span>{{ item.label }}</span>
-          <span v-if="unread && (item.id === 'unread' || item.id === 'ticket')" class="category-count">{{ unread }}</span>
+          <span v-if="unreadCounts[item.id]" class="category-count">{{ unreadCounts[item.id] }}</span>
         </button>
       </nav>
       <section class="notification-panel" aria-labelledby="messages-heading">
@@ -70,14 +74,14 @@ onMounted(() => { void load() })
         <section v-for="[date, group] in groups" :key="date" class="date-group">
           <h3><time :datetime="date">{{ date === day.format(new Date()) ? '今天' : date.replaceAll('-', '/') }}</time></h3>
           <ul>
-            <li v-for="notice in group" :key="notice.event_id">
-              <RouterLink class="notification" :class="{ unread: notice.unread }" :to="'/buyer/tickets/' + notice.ticket_id">
+            <li v-for="notice in group" :key="notice.key">
+              <RouterLink class="notification" :class="{ unread: notice.unread }" :to="notice.to" @click="markShippingRead(notice)">
                 <span class="message-icon" :data-tone="notificationPresentation(notice).tone">
                   <BuyerIcon :name="notificationPresentation(notice).icon" />
                 </span>
                 <span class="notification-body">
                   <span class="notification-title"><strong>{{ notice.title }}</strong><span v-if="notice.unread" class="unread-label">未读</span></span>
-                  <span class="summary">工单 #{{ notice.ticket_id }} · {{ notificationPresentation(notice).summary }}</span>
+                  <span class="summary">{{ notificationPresentation(notice).summary }}</span>
                 </span>
                 <span class="notification-meta">
                   <time :datetime="notice.occurred_at">{{ time.format(new Date(notice.occurred_at)) }}</time>

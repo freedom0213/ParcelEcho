@@ -9,7 +9,7 @@ from app.auth.service import COOKIE_NAME, login
 from app.core.database import Base
 from app.core.migrations import (
     ASSISTANT_CONTEXT_REVISION, BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION,
-    KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, TICKET_WORKFLOW_REVISION, revisions,
+    KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, SHIPPING_NOTIFICATIONS_REVISION, TICKET_WORKFLOW_REVISION, revisions,
 )
 from app.knowledge.chunking import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS
 from app.knowledge.search_index import SEARCH_REVISION
@@ -203,6 +203,7 @@ def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
+                SHIPPING_NOTIFICATIONS_REVISION,
             }
 
 
@@ -314,4 +315,5 @@ def test_search_migration_backfills_existing_published_version(tmp_path):
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
+                SHIPPING_NOTIFICATIONS_REVISION,
             }
