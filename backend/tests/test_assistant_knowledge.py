@@ -129,6 +129,9 @@ def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing
     assert [item["document_id"] for item in reply["sources"]] == [doc_id]
     rules, payload = seen[0]
     assert "具体工单事实只能来自" in rules
+    assert "工单只支持文字留言" in rules and "不要索取取件码" in rules
+    assert "补充文字留言" in payload["发布后买家可用的操作"]
+    assert "结单" not in payload["发布后买家可用的操作"]
     assert "调查摘要" not in payload["证据"]
     assert payload["证据"]["签收"]["status"] == "驿站代收"
     assert payload["驿站反馈"]["outcome"] == "missing"
@@ -146,6 +149,7 @@ def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing
     direct = support.post(endpoint, json={"message": "直接关闭说明", "reply_action": "close"})
     assert direct.json()["report_id"] is None
     assert seen[-1][1]["当前回复方式"] == "说明原因并关闭工单"
+    assert "申请重新开启" in seen[-1][1]["发布后买家可用的操作"]
 
 
 def test_buyer_followup_moves_ticket_to_support_and_informs_editable_draft(clients, monkeypatch):
