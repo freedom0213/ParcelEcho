@@ -19,6 +19,7 @@ from app.main import create_app
 from app.tickets.models import Ticket, TicketCase, TicketEvent
 from app.tickets.service import record_station_report
 from demo.seed import DEMO_PASSWORD
+from demo.tracking import apply_demo
 
 PROMPTS = "/api/support/prompts"
 DOCUMENTS = "/api/support/knowledge/documents"
@@ -191,6 +192,70 @@ def test_buyer_followup_moves_ticket_to_support_and_informs_editable_draft(clien
     visible = buyer.get(buyer_path).json()
     assert visible["status"] == "待买家补充" and visible["events"][-1]["text"] == edited
     assert queue_row()["latest_event_kind"] == "reply"
+
+
+def test_support_evidence_review_uses_live_ticket_order_and_keeps_reports_private(clients, monkeypatch):
+    app, support, buyer = clients
+
+    def create_ticket(order, issue_type="签收核实"):
+        response = buyer.post("/api/buyer/tickets", json={
+            "order_number": order, "title": "核对包裹", "issue_type": issue_type, "text": "我没有找到包裹。",
+        })
+        assert response.status_code == 201
+        ticket_id = response.json()["id"]
+        return ticket_id, f"/api/support/tickets/{ticket_id}"
+
+    with app.state.sessions() as db:
+        for _ in range(2):
+            apply_demo(db, "PE-1001", "advance")
+            db.commit()
+
+    _, intake = create_ticket("PE-1002")
+    missing_id, missing = create_ticket("PE-1001")
+    _, ordinary = create_ticket("PE-1001", "包裹破损")
+    assert buyer.get(missing + "/evidence").status_code == 403
+    assert support.get(ordinary + "/evidence").status_code == 422
+    assert support.get("/api/support/tickets/99999/evidence").status_code == 404
+
+    def review(path):
+        response = support.get(path + "/evidence")
+        assert response.status_code == 200
+        return response.json()
+
+    with monkeypatch.context() as offline:
+        offline.setattr(service, "model_key", lambda: "")
+        receipt = review(intake)
+        missing_review = review(missing)
+    assert receipt["next_step"] == "complete" and receipt["station_report"] is None
+    assert {item["类型"] for item in receipt["evidence"]} == {"station_intake"}
+    assert missing_review["next_step"] == "reply" and missing_review["evidence"] == []
+    assert "尚未查到对应的驿站入库或取件凭证" in missing_review["pending"]
+    assert missing_review["latest_scan"]["status"] == "驿站代收"
+    assert missing_review["tracking_number"] != receipt["tracking_number"]
+
+    assert support.post(missing + "/start").status_code == 200
+    with app.state.sessions() as db:
+        record_station_report(db, missing_id, "found")
+    buyer_path = f"/api/buyer/tickets/{missing_id}"
+    public_before = buyer.get(buyer_path).json()
+    found = review(missing)
+    assert found["next_step"] == "complete" and "领取" in found["recommendation"]
+    assert "B-03" in found["station_report"]["text"] and not found["evidence"]
+    assert buyer.get(buyer_path).json() == public_before
+
+    def invoke(messages):
+        payload = json.loads(messages[1][1])
+        assert payload["证据"]["签收"]["sequence"] == found["signature"]["sequence"]
+        assert payload["证据"]["最新物流"]["status"] == "驿站代收"
+        assert payload["驿站反馈"]["id"] == found["station_report"]["id"]
+        return SimpleNamespace(text='{"review":"待确认领取。","draft":"请到驿站 B-03 货架核对领取。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    drafted = support.post(missing + "/assistant", json={
+        "message": "按核实结果回复", "report_id": found["station_report"]["id"], "use_current_evidence": True,
+    })
+    assert drafted.status_code == 200 and drafted.json()["latest_event_id"] == found["latest_event_id"]
+    assert buyer.get(buyer_path).json() == public_before
 
 
 class FakeBuyerModel(BaseChatModel):

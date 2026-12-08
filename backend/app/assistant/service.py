@@ -172,7 +172,8 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
             if not target:
                 return {"提示": "请先确认要查询的订单号"}
             try:
-                result = investigate(sessions, user, target, trace, model, data.message.strip())
+                result = investigate(sessions, target, lambda db, number: tracking_detail(db, user, number),
+                                     trace, model, data.message.strip())
                 with trace.lock:
                     queried_orders[target] = LookupOrder(number=target, product=result["商品"])
                     if result.get("待核实"):

@@ -5,10 +5,11 @@ from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import conversations
 from .schemas import (
     ChatReply, ChatRequest, ConversationDetail, ConversationMessage, ConversationStart,
-    ConversationSummary, ConversationUpdate, TicketAssistantReply, TicketAssistantRequest,
+    ConversationSummary, ConversationUpdate, TicketAssistantReply, TicketAssistantRequest, TicketEvidenceReview,
 )
 from .service import answer_question, read_ai_observability
 from .ticket_assistant import draft_ticket_reply
+from .ticket_evidence import review_ticket_evidence
 
 router = APIRouter(prefix="/api", tags=["回音助手"])
 
@@ -68,3 +69,8 @@ def ai_observability(user: CurrentAccount, db: Database, number: str | None = No
 def ticket_assistant(ticket_id: int, data: TicketAssistantRequest, request: Request, user: SupportAccount):
     """使用该工单的证据和生效配置生成待复核草稿。"""
     return draft_ticket_reply(request.app.state.sessions, user, ticket_id, data)
+
+
+@router.get("/support/tickets/{ticket_id}/evidence", response_model=TicketEvidenceReview)
+def ticket_evidence(ticket_id: int, request: Request, user: SupportAccount):
+    return review_ticket_evidence(request.app.state.sessions, user, ticket_id)

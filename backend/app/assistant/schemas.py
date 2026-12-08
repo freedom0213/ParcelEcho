@@ -3,6 +3,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.knowledge.schemas import KnowledgeSource
+from app.logistics.schemas import EventView
+from app.tickets.schemas import TicketEventView
 
 
 class ChatTurn(BaseModel):
@@ -119,6 +121,26 @@ class TicketAssistantRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
     reply_action: Literal['reply', 'complete', 'close'] | None = None
+    use_current_evidence: bool = False
+
+
+class SignatureEvidenceItem(BaseModel):
+    材料编号: str
+    类型: str
+    地点: str | None
+    说明: str
+
+
+class TicketEvidenceReview(BaseModel):
+    tracking_number: str
+    latest_scan: EventView | None
+    signature: EventView | None
+    evidence: list[SignatureEvidenceItem]
+    station_report: TicketEventView | None
+    pending: str
+    recommendation: str
+    next_step: Literal['reply', 'complete'] | None = None
+    latest_event_id: int | None
 
 
 class TicketAssistantReply(BaseModel):
