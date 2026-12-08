@@ -12,6 +12,7 @@ from app.tickets.evidence_version import require_current_evidence
 from app.tickets.service import support_detail
 from . import service as model_service
 from .knowledge import knowledge_payload, lookup_knowledge
+from .repository import completed_support_investigation
 from .schemas import TicketAssistantReply, TicketAssistantRequest
 from .ticket_evidence import read_current_ticket_evidence
 from .trace import RunTrace
@@ -66,7 +67,7 @@ def _parse_draft(reply: str) -> tuple[str, str | None]:
 
 def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
                        data: TicketAssistantRequest) -> TicketAssistantReply:
-    """核对工单与所选反馈，生成仅供客服复核的建议和草稿。"""
+    """校验所选证据或历史调查，生成仅供客服复核的回复草稿。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
         if data.evidence_version:
@@ -75,7 +76,20 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
         report = next((item for item in reports if item.id == data.report_id), None)
         if data.report_id is not None and report is None:
             raise HTTPException(404, "该工单没有对应的驿站反馈")
-        if data.report_id is None and data.reply_action is None and reports:
+        source = None
+        if data.source_investigation_id:
+            saved = completed_support_investigation(db, ticket.id, data.source_investigation_id)
+            if saved is None:
+                raise HTTPException(404, "该工单没有这次已保存的调查，请运行一次新的签收调查。")
+            source = saved[0]
+            require_current_evidence(source.evidence_version, ticket.evidence_version)
+            observed_report_id = (source.observations.get("驿站反馈") or {}).get("id")
+            if report is not None and report.id != observed_report_id:
+                raise HTTPException(422, "所选驿站反馈未在本次调查中核对，请先复核这条反馈。")
+            if report is None and data.reply_action is None and observed_report_id is not None:
+                if not any(event.source_report_id == observed_report_id for event in ticket.events):
+                    report = next((event for event in reports if event.id == observed_report_id), None)
+        elif data.report_id is None and data.reply_action is None and reports:
             report = reports[-1]
         prompt = active_prompt(db, SCENE)
         version, style = prompt.version, prompt.content
@@ -86,9 +100,13 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
     trace = RunTrace(ticket.order_number, prompt_key=SCENE, prompt_version=version, ticket_id=ticket.id)
     status = "失败"
     try:
-        evidence = read_current_ticket_evidence(sessions, ticket, trace) if data.use_current_evidence else ticket.evidence or {}
+        if source is not None:
+            evidence = trace.run(AGENT, "reuse_signature_investigation", lambda: source.observations,
+                                 lambda _: f"使用签收调查 {source.number} 的原始证据")
+        else:
+            evidence = read_current_ticket_evidence(sessions, ticket, trace) if data.use_current_evidence else ticket.evidence or {}
         facts = {name: evidence[name] for name in (
-            "运单号", "最新物流", "上一次物流", "距最近扫描小时数", "签收", "凭证", "待核实", "核对建议",
+            "运单号", "最新物流", "上一次物流", "距最近扫描小时数", "签收", "凭证", "已查凭证类型", "待核实", "核对建议",
         ) if name in evidence}
         signature_status = (facts.get("签收") or {}).get("status")
         exchanges = [event for event in ticket.events if event.kind in {"buyer_message", "reply", "reopen_requested"}]
@@ -102,6 +120,8 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
         action = data.reply_action
         if report:
             action = "complete" if report.outcome == "found" else "reply"
+        elif source is not None and action is None:
+            action = "progress"
         payload = {
             "工单号": ticket.id,
             "订单号": ticket.order_number,
@@ -111,7 +131,7 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
             "买家最新补充或重开说明": latest_buyer if latest_buyer != ticket.question else None,
             "近期往来": [{"类型": event.kind, "内容": event.text} for event in exchanges[-6:]],
             "证据": facts,
-            "驿站反馈": report.model_dump() if report else None,
+            "驿站反馈": evidence.get("驿站反馈") if source is not None else report.model_dump() if report else None,
             "当前回复方式": REPLY_ACTIONS.get(action),
             "发布后买家可用的操作": BUYER_ACTIONS.get(action),
             "通用处理资料": knowledge_payload(chunks),
@@ -119,6 +139,9 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
             "风格偏好": style,
         }
         system_prompt = SYSTEM_PROMPT
+        if source is not None:
+            payload["关联签收调查"] = {"编号": source.number, "客服参考意见": source.assessment}
+            system_prompt += "\n关联签收调查中的客服参考意见是模型整理的建议。核对事实时只使用原始扫描、凭证和驿站反馈。"
         if ticket.issue_type == "包裹破损":
             system_prompt += "\n" + DAMAGE_PROMPT + "\n" + DAMAGE_ACTION_PROMPTS.get(action, "")
         response = model_service.build_model(key).invoke([
@@ -126,6 +149,9 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
             ("human", json.dumps(payload, ensure_ascii=False)),
         ])
         draft, review = _parse_draft(response.text)
+        if source is not None:
+            with sessions() as db:
+                require_current_evidence(source.evidence_version, support_detail(db, user, ticket_id).evidence_version)
         trace.mark_answer_ready(agent=AGENT, evidence="已生成待客服复核的回复草稿。")
         status = "完成"
     except AuthenticationError:
@@ -146,4 +172,5 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
         review=review, latest_event_id=ticket.events[-1].id if ticket.events else None,
         evidence_version=ticket.evidence_version,
         investigation_id=trace.number, prompt_version=version, sources=list(trace.sources.values()),
+        source_investigation_id=source.number if source is not None else None, reply_action=action,
     )

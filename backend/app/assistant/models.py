@@ -44,6 +44,17 @@ class AssistantRunContext(Base):
     sources: Mapped[list[dict]] = mapped_column(JSON)
 
 
+class SupportInvestigationResult(Base):
+    """保存客服签收调查的原始证据、模型结论和复用时所需的证据版本。"""
+
+    __tablename__ = "support_investigation_results"
+
+    number: Mapped[str] = mapped_column(ForeignKey("ai_run_context.number"), primary_key=True)
+    evidence_version: Mapped[str]
+    observations: Mapped[dict] = mapped_column(JSON)
+    assessment: Mapped[dict] = mapped_column(JSON)
+
+
 class BuyerConversation(Base):
     __tablename__ = "buyer_conversations"
 

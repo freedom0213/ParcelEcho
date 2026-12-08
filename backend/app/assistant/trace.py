@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy.orm import sessionmaker
 
 from app.knowledge.schemas import KnowledgeSource
-from .models import AssistantRunContext, InvestigationHandoff, InvestigationRun
+from .models import AssistantRunContext, InvestigationHandoff, InvestigationRun, SupportInvestigationResult
 from .repository import save_run
 from .schemas import PublicActivity
 
@@ -101,8 +101,9 @@ class RunTrace:
             })
         self.publish(index, "answer_ready", "done")
 
-    def persist(self, sessions: sessionmaker, status: str, handoff: InvestigationHandoff | None = None):
-        """问答结束后持久保存成功或失败的追踪结果。"""
+    def persist(self, sessions: sessionmaker, status: str, handoff: InvestigationHandoff | None = None,
+                *, result: SupportInvestigationResult | None = None):
+        """保存运行轨迹，并在同一事务中写入本次调查可复用的原始证据。"""
         with sessions() as db:
             save_run(db, InvestigationRun(
                 number=self.number, started_at=self.started_at, order_number=self.order_number,
@@ -113,4 +114,4 @@ class RunTrace:
                 ticket_id=self.ticket_id, knowledge_status=self.knowledge_status,
                 knowledge_elapsed_ms=self.knowledge_elapsed_ms,
                 sources=[source.model_dump() for source in self.sources.values()],
-            ))
+            ), result=result)

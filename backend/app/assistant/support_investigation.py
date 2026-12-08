@@ -19,6 +19,8 @@ from app.tickets.evidence_version import require_current_evidence
 from app.tickets.service import support_detail
 from . import service as model_service
 from .knowledge import knowledge_payload, lookup_knowledge
+from .models import SupportInvestigationResult
+from .repository import completed_support_investigation
 from .schemas import SignatureAssessment, SupportInvestigationReply, SupportInvestigationRequest
 from .ticket_evidence import tracking_for_ticket
 from .trace import RunTrace
@@ -41,7 +43,7 @@ pending（待核实或仍缺的证据）、recommendation（建议客服下一�
 
 def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: int,
                               data: SupportInvestigationRequest) -> SupportInvestigationReply:
-    """鉴权并调查本单签收证据，保存工具轨迹和结论所依据的版本。"""
+    """调查本单签收证据，保存结论、原始工具结果和对应的证据版本。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
         if ticket.issue_type != "签收核实":
@@ -75,6 +77,7 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
             if result["签收扫描"] else "暂无签收类扫描"
         ))
         scan = initial["签收扫描"]
+        observations = {"运单号": initial["运单号"], "最新物流": initial["最新物流"], "签收": scan}
         station = scan is not None and is_station_signature(scan["status"], scan["source"])
         report = next((event for event in reversed(ticket.events) if event.kind == "station_report"), None)
 
@@ -90,7 +93,10 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
             records = trace.run(AGENT, name, query, lambda rows: "；".join(
                 f"{item['材料编号']} · {item['说明']}" for item in rows
             ) or "未查到对应凭证")
-            return {"已查凭证类型": kinds, "凭证": records}
+            materials = {"已查凭证类型": list(kinds), "凭证": records}
+            with trace.lock:
+                observations.update(materials)
+            return materials
 
         @tool
         def read_station_records() -> dict:
@@ -105,10 +111,14 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
         @tool
         def read_station_feedback() -> dict:
             """读取当前工单最新的内部驿站反馈及时间。"""
-            return trace.run(AGENT, "read_station_feedback", lambda: (
+            feedback = trace.run(AGENT, "read_station_feedback", lambda: (
                 {"反馈": report.text, "结果": report.outcome, "时间": report.occurred_at}
                 if report else {"反馈": "暂无驿站反馈"}
             ), lambda result: result["反馈"])
+            if report:
+                with trace.lock:
+                    observations["驿站反馈"] = report.model_dump()
+            return feedback
 
         @tool
         def search_ticket_knowledge(query: str) -> dict:
@@ -140,11 +150,16 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
             raise HTTPException(502, "签收调查未返回完整结论，请重试或手动核对物流证据。")
         with sessions() as db:
             require_current_evidence(ticket.evidence_version, support_detail(db, user, ticket_id).evidence_version)
-        status = "完成"
-        return SupportInvestigationReply(
+        reply = SupportInvestigationReply(
             assessment=assessment, steps=trace.steps, sources=list(trace.sources.values()),
             investigation_id=trace.number, evidence_version=ticket.evidence_version,
         )
+        trace.persist(sessions, "完成", result=SupportInvestigationResult(
+            number=trace.number, evidence_version=ticket.evidence_version,
+            observations=observations, assessment=assessment.model_dump(),
+        ))
+        status = "完成"
+        return reply
     except AuthenticationError:
         raise HTTPException(502, "模型凭证验证失败，请检查服务端配置") from None
     except HTTPException:
@@ -153,7 +168,24 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
         logger.warning("support_investigation_failed run=%s type=%s", trace.number, type(error).__name__)
         raise HTTPException(502, "签收调查暂未完成，请重试或手动核对物流证据。") from None
     finally:
-        try:
-            trace.persist(sessions, status)
-        except SQLAlchemyError:
-            logger.warning("assistant_trace_write_failed request=%s", trace.number)
+        if status == "失败":
+            try:
+                trace.persist(sessions, status)
+            except SQLAlchemyError:
+                logger.warning("assistant_trace_write_failed request=%s", trace.number)
+
+
+def saved_support_investigation(sessions: sessionmaker, user: Account, ticket_id: int,
+                                number: str | None = None) -> SupportInvestigationReply:
+    """返回本工单已保存的调查结论，并标记旧证据是否仍可用于起草。"""
+    with sessions() as db:
+        ticket = support_detail(db, user, ticket_id)
+        row = completed_support_investigation(db, ticket.id, number)
+        if row is None:
+            raise HTTPException(404, "该工单没有可回看的已保存调查，请运行一次新的签收调查。")
+        result, run, context = row
+        return SupportInvestigationReply(
+            investigation_id=result.number, evidence_version=result.evidence_version,
+            assessment=result.assessment, steps=run.steps, sources=context.sources,
+            is_current=result.evidence_version == ticket.evidence_version,
+        )

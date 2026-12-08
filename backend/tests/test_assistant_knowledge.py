@@ -11,11 +11,11 @@ from pydantic import SkipValidation
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
-from app.assistant import knowledge, service
-from app.assistant.models import InvestigationHandoff, InvestigationRun
+from app.assistant import knowledge, service, ticket_assistant
+from app.assistant.models import InvestigationHandoff, InvestigationRun, SupportInvestigationResult
 from app.auth.models import Account
 from app.auth.service import COOKIE_NAME
-from app.core.migrations import ASSISTANT_CONTEXT_REVISION, revisions
+from app.core.migrations import ASSISTANT_CONTEXT_REVISION, SUPPORT_INVESTIGATION_REVISION, revisions
 from app.logistics.models import TrackingEvent
 from app.logistics.signature import SignatureEvidence
 from app.main import create_app
@@ -539,6 +539,109 @@ def test_support_agent_routes_read_only_signature_investigation(clients, monkeyp
     assert skipped.status_code == 502 and "未查全" in skipped.json()["detail"]
 
 
+def test_saved_signature_investigation_can_supply_current_facts_to_draft(clients, monkeypatch):
+    """验证回看、同单复用、读写权限以及起草期间收到新扫描的情况。"""
+    app, support, buyer = clients
+
+    def create_ticket():
+        """创建同一运单上的独立工单，验证证据不能跨单复用。"""
+        response = buyer.post("/api/buyer/tickets", json={
+            "order_number": "PE-1002", "title": "签收调查", "issue_type": "签收核实", "text": "显示签收却没有收到。",
+        })
+        assert response.status_code == 201
+        return response.json()["id"]
+
+    ticket_id, other_id = create_ticket(), create_ticket()
+    staff = f"/api/support/tickets/{ticket_id}/assistant"
+    other = f"/api/support/tickets/{other_id}/assistant"
+    public = f"/api/buyer/tickets/{ticket_id}"
+    investigation = staff + "/investigate"
+    assert support.post(f"/api/support/tickets/{ticket_id}/start").status_code == 200
+    monkeypatch.setattr(service, "build_model", lambda key: FakeSupportInvestigationModel())
+    first = support.post(investigation, json={}).json()
+    latest = support.post(investigation, json={}).json()
+    source_id = latest["investigation_id"]
+    assert support.get(investigation).json() == latest
+    assert support.get(investigation, params={"investigation_id": first["investigation_id"]}).json() == first
+    assert buyer.get(investigation).status_code == 403
+    assert support.get(other + "/investigate", params={"investigation_id": source_id}).status_code == 404
+    draft_request = {"message": "按调查结果回复", "reply_action": "complete", "source_investigation_id": source_id}
+    assert support.post(other, json=draft_request).status_code == 404
+    assert buyer.post(staff, json=draft_request).status_code == 403
+
+    def no_duplicate_query(*_):
+        """确保草稿使用保存的原始证据，即使同时传入旧的核对选项。"""
+        pytest.fail("起草时重复查询了物流或签收证据")
+
+    monkeypatch.setattr(ticket_assistant, "read_current_ticket_evidence", no_duplicate_query)
+    before = buyer.get(public).json()
+
+    def invoke(messages):
+        """检查模型收到调查证据与独立的参考结论。"""
+        payload = json.loads(messages[1][1])
+        assert payload["证据"]["签收"]["status"] == "驿站代收"
+        assert payload["证据"]["凭证"][0]["材料编号"] == "ST-5311-04"
+        assert payload["证据"]["已查凭证类型"] == ["station_intake", "pickup"]
+        assert payload["关联签收调查"]["编号"] == source_id
+        assert "已查到的事实" not in payload["证据"]
+        assert "问题解决后确认结单" in payload["发布后买家可用的操作"]
+        return SimpleNamespace(text='{"review":"尚无取件记录。","draft":"已登记入库，请到驿站核对领取。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    drafted = support.post(staff, json={**draft_request, "use_current_evidence": True})
+    assert drafted.status_code == 200
+    reply = drafted.json()
+    assert reply["source_investigation_id"] == source_id and reply["reply_action"] == "complete"
+    assert reply["evidence_version"] == latest["evidence_version"]
+    assert buyer.get(public).json() == before
+    assert support.post(staff, json={**draft_request, "source_investigation_id": reply["investigation_id"]}).status_code == 404
+
+    def invoke_with_new_scan(messages):
+        """模拟一次起草尚未完成时，承运方写入新的取件扫描。"""
+        reply = invoke(messages)
+        with app.state.sessions() as db:
+            apply_demo(db, "PE-1002", "advance")
+            db.commit()
+        return reply
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke_with_new_scan))
+    stale = support.post(staff, json=draft_request)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "ticket_evidence_changed"
+    assert support.post(staff, json=draft_request).status_code == 409
+    past = support.get(investigation).json()
+    assert past["investigation_id"] == source_id and not past["is_current"]
+    after = buyer.get(public).json()
+    assert after["events"] == before["events"] and after["status"] == before["status"]
+
+
+def test_saved_investigation_selects_only_its_station_feedback(clients, monkeypatch):
+    """保存调查实际读取的那条驿站记录，起草时拒绝未核对的其他报告。"""
+    app, support, _ = clients
+    ticket_id, previous_report, latest_report, _ = add_ticket(app)
+    with app.state.sessions() as db:
+        for _ in range(2):
+            apply_demo(db, "PE-1001", "advance")
+            db.commit()
+    staff = f"/api/support/tickets/{ticket_id}/assistant"
+    monkeypatch.setattr(service, "build_model", lambda key: FakeSupportInvestigationModel())
+    investigation = support.post(staff + "/investigate", json={})
+    assert investigation.status_code == 200
+    request = {"message": "按驿站反馈起草", "source_investigation_id": investigation.json()["investigation_id"]}
+    assert support.post(staff, json={**request, "report_id": previous_report}).status_code == 422
+
+    def invoke(messages):
+        """核对建议所依据的驿站反馈及买家下一步操作。"""
+        payload = json.loads(messages[1][1])
+        assert payload["驿站反馈"]["id"] == latest_report
+        assert "B-03" in payload["驿站反馈"]["text"]
+        return SimpleNamespace(text='{"review":"驿站已反馈找到。","draft":"请前往驿站核对领取。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    result = support.post(staff, json=request)
+    assert result.status_code == 200
+    assert result.json()["report_id"] == latest_report and result.json()["reply_action"] == "complete"
+
+
 class FakeBuyerModel(BaseChatModel):
     observed: SkipValidation[dict]
 
@@ -629,3 +732,25 @@ def test_context_migration_preserves_old_investigations(tmp_path):
         assert read_context(app, LEGACY_RUN) is None
         with app.app.state.sessions() as db:
             assert db.execute(text("SELECT count(*) FROM ai_run_context")).scalar_one() == 0
+
+
+def test_support_investigation_migration_preserves_legacy_runs(tmp_path):
+    """旧库升级时保留原调查轨迹，并新增存放完整调查结果的表。"""
+    path = tmp_path / "before-support-investigation.db"
+    with TestClient(create_app(path)) as client:
+        sign_in(client, "support01")
+        ticket_id, _, _, _ = add_ticket(client.app)
+        token = client.cookies.get(COOKIE_NAME)
+        with client.app.state.sessions() as db:
+            SupportInvestigationResult.__table__.drop(db.connection())
+            db.execute(revisions.delete().where(revisions.c.revision == SUPPORT_INVESTIGATION_REVISION))
+            db.commit()
+
+    with TestClient(create_app(path)) as client:
+        client.cookies.set(COOKIE_NAME, token)
+        saved = client.get(f"/api/support/tickets/{ticket_id}/assistant/investigate")
+        assert saved.status_code == 404
+        with client.app.state.sessions() as db:
+            assert db.get(InvestigationRun, LEGACY_RUN) is not None
+            assert db.execute(select(SupportInvestigationResult)).all() == []
+            assert db.scalar(select(revisions.c.revision).where(revisions.c.revision == SUPPORT_INVESTIGATION_REVISION))

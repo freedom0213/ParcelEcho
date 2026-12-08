@@ -6,6 +6,8 @@ from app.knowledge.schemas import KnowledgeSource
 from app.logistics.schemas import EventView
 from app.tickets.schemas import EvidenceVersion, SupportReplyAction, TicketEventView
 
+InvestigationNumber = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
 
 class ChatTurn(BaseModel):
     """浏览器提供的有限对话上下文，仅用于承接追问。"""
@@ -118,13 +120,14 @@ class ConversationMessage(BaseModel):
 
 
 class TicketAssistantRequest(BaseModel):
-    """客服起草时选用的反馈、处理方式和已核对的证据版本。"""
+    """客服起草选用的反馈、处理方式和可复用的调查编号。"""
 
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
     reply_action: SupportReplyAction | None = None
     use_current_evidence: bool = False
     evidence_version: EvidenceVersion | None = None
+    source_investigation_id: InvestigationNumber | None = None
 
 
 class SignatureEvidenceItem(BaseModel):
@@ -155,7 +158,7 @@ class TicketEvidenceReview(BaseModel):
 
 
 class TicketAssistantReply(BaseModel):
-    """供客服审核的草稿、处理建议及起草时的证据版本。"""
+    """供客服审核的草稿、处理建议、来源调查及证据版本。"""
 
     ticket_id: int
     report_id: int | None
@@ -164,6 +167,8 @@ class TicketAssistantReply(BaseModel):
     latest_event_id: int | None = None
     evidence_version: EvidenceVersion
     investigation_id: str
+    source_investigation_id: InvestigationNumber | None = None
+    reply_action: SupportReplyAction | None = None
     prompt_version: int
     sources: list[KnowledgeSource]
 
@@ -194,10 +199,11 @@ class SupportInvestigationStep(BaseModel):
 
 
 class SupportInvestigationReply(BaseModel):
-    """签收核查的结果、可追溯调用记录和资料来源。"""
+    """签收核查结果、调用记录和当前证据是否仍可用于起草。"""
 
     assessment: SignatureAssessment
     steps: list[SupportInvestigationStep]
     sources: list[KnowledgeSource]
     investigation_id: str
     evidence_version: EvidenceVersion
+    is_current: bool = True

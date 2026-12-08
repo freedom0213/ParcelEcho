@@ -9,7 +9,8 @@ from app.auth.service import COOKIE_NAME, login
 from app.core.database import Base
 from app.core.migrations import (
     ASSISTANT_CONTEXT_REVISION, BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION,
-    KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, SHIPPING_NOTIFICATIONS_REVISION, TICKET_WORKFLOW_REVISION, revisions,
+    KNOWLEDGE_REVISION, MIGRATED_TABLES, PROMPT_REVISION, SHIPPING_NOTIFICATIONS_REVISION,
+    SUPPORT_INVESTIGATION_REVISION, TICKET_WORKFLOW_REVISION, revisions,
 )
 from app.knowledge.chunking import CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS
 from app.knowledge.search_index import SEARCH_REVISION
@@ -172,6 +173,7 @@ def test_concurrent_upload_reuses_version(client):
 
 
 def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
+    """确认旧库完成全部迁移后仍保留登录会话、工单和已发布文档。"""
     # 模拟升级前已运行的数据库，只有原有业务表和一条未结工单。
     path = tmp_path / "legacy.db"
     engine = create_engine(f"sqlite:///{path}")
@@ -203,7 +205,7 @@ def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
-                SHIPPING_NOTIFICATIONS_REVISION,
+                SHIPPING_NOTIFICATIONS_REVISION, SUPPORT_INVESTIGATION_REVISION,
             }
 
 
@@ -292,6 +294,7 @@ def test_two_character_search_and_empty_or_invalid_query(client):
 
 
 def test_search_migration_backfills_existing_published_version(tmp_path):
+    """确认搜索索引回填已发布版本，并保留完整迁移记录。"""
     path = tmp_path / "before-search.db"
     with TestClient(create_app(path)) as http:
         sign_in(http)
@@ -315,5 +318,5 @@ def test_search_migration_backfills_existing_published_version(tmp_path):
             assert set(db.scalars(select(revisions.c.revision))) == {
                 KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
-                SHIPPING_NOTIFICATIONS_REVISION,
+                SHIPPING_NOTIFICATIONS_REVISION, SUPPORT_INVESTIGATION_REVISION,
             }

@@ -4,12 +4,12 @@ from fastapi.responses import StreamingResponse
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import conversations
 from .schemas import (
-    ChatReply, ChatRequest, ConversationDetail, ConversationMessage, ConversationStart,
+    ChatReply, ChatRequest, ConversationDetail, ConversationMessage, ConversationStart, InvestigationNumber,
     ConversationSummary, ConversationUpdate, SupportInvestigationReply, SupportInvestigationRequest,
     TicketAssistantReply, TicketAssistantRequest, TicketEvidenceReview,
 )
 from .service import answer_question, read_ai_observability
-from .support_investigation import run_support_investigation
+from .support_investigation import run_support_investigation, saved_support_investigation
 from .ticket_assistant import draft_ticket_reply
 from .ticket_evidence import review_ticket_evidence
 
@@ -81,5 +81,12 @@ def ticket_evidence(ticket_id: int, request: Request, user: SupportAccount):
 
 @router.post("/support/tickets/{ticket_id}/assistant/investigate", response_model=SupportInvestigationReply)
 def ticket_signature_investigation(ticket_id: int, data: SupportInvestigationRequest, request: Request, user: SupportAccount):
-    """运行本工单的只读签收调查，返回结论和实际调用记录。"""
+    """运行签收调查并保存可供客服回看、起草的结果。"""
     return run_support_investigation(request.app.state.sessions, user, ticket_id, data)
+
+
+@router.get("/support/tickets/{ticket_id}/assistant/investigate", response_model=SupportInvestigationReply)
+def read_ticket_signature_investigation(ticket_id: int, request: Request, user: SupportAccount,
+                                        investigation_id: InvestigationNumber | None = None):
+    """回看指定调查，未指定编号时读取该工单最近保存的调查。"""
+    return saved_support_investigation(request.app.state.sessions, user, ticket_id, investigation_id)

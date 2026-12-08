@@ -4,7 +4,7 @@ from hashlib import sha256
 from sqlalchemy import Column, DateTime, MetaData, String, Table, inspect, select
 from sqlalchemy.engine import Engine
 
-from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange
+from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange, SupportInvestigationResult
 from app.knowledge.models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.logistics.models import ShippingNotificationRead
@@ -26,8 +26,10 @@ TICKET_WORKFLOW_REVISION = "0007_ticket_workflow"
 TICKET_WORKFLOW_TABLES = (TicketForm.__table__, TicketRead.__table__)
 SHIPPING_NOTIFICATIONS_REVISION = "0008_shipping_notification_reads"
 SHIPPING_NOTIFICATION_TABLES = (ShippingNotificationRead.__table__,)
+SUPPORT_INVESTIGATION_REVISION = "0009_support_investigation_results"
+SUPPORT_INVESTIGATION_TABLES = (SupportInvestigationResult.__table__,)
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
-                   + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES)
+                   + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES)
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -36,7 +38,7 @@ revisions = Table(
 
 
 def initialize_schema(engine: Engine) -> None:
-    """为新库保留原有建表入口，并按顺序应用已定义迁移。"""
+    """按顺序初始化或升级数据库，保留已有业务和调查记录。"""
     with engine.begin() as connection:
         # SQLite 的 DDL 也要进入同一事务，避免并发启动时重复记录迁移。
         connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -101,3 +103,8 @@ def initialize_schema(engine: Engine) -> None:
         if SHIPPING_NOTIFICATIONS_REVISION not in applied:
             Base.metadata.create_all(connection, tables=SHIPPING_NOTIFICATION_TABLES)
             connection.execute(revisions.insert().values(revision=SHIPPING_NOTIFICATIONS_REVISION, applied_at=datetime.now(timezone.utc)))
+        if SUPPORT_INVESTIGATION_REVISION not in applied:
+            Base.metadata.create_all(connection, tables=SUPPORT_INVESTIGATION_TABLES)
+            connection.execute(revisions.insert().values(
+                revision=SUPPORT_INVESTIGATION_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
