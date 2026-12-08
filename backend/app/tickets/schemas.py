@@ -1,6 +1,8 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+EvidenceVersion = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class TicketSummary(BaseModel):
@@ -58,6 +60,7 @@ class SupportTicket(BuyerTicket):
     title: str
     issue_type: str
     reopen_pending: bool
+    evidence_version: EvidenceVersion
 
 
 class PublishFeedback(BaseModel):
@@ -65,6 +68,7 @@ class PublishFeedback(BaseModel):
 
     report_id: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=1500)
+    evidence_version: EvidenceVersion | None = None
 
 
 class TicketMessage(BaseModel):
@@ -96,7 +100,10 @@ SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']
 
 
 class SupportMessage(TicketMessage):
+    """客服提交的回复及其状态操作，附带审核时的证据版本。"""
+
     action: SupportReplyAction
+    evidence_version: EvidenceVersion | None = None
 
 
 class ReopenDecision(TicketMessage):

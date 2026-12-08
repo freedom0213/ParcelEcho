@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.knowledge.schemas import KnowledgeSource
 from app.logistics.schemas import EventView
-from app.tickets.schemas import SupportReplyAction, TicketEventView
+from app.tickets.schemas import EvidenceVersion, SupportReplyAction, TicketEventView
 
 
 class ChatTurn(BaseModel):
@@ -118,12 +118,13 @@ class ConversationMessage(BaseModel):
 
 
 class TicketAssistantRequest(BaseModel):
-    """客服起草时选用的反馈、处理方式和证据范围。"""
+    """客服起草时选用的反馈、处理方式和已核对的证据版本。"""
 
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
     reply_action: SupportReplyAction | None = None
     use_current_evidence: bool = False
+    evidence_version: EvidenceVersion | None = None
 
 
 class SignatureEvidenceItem(BaseModel):
@@ -136,7 +137,7 @@ class SignatureEvidenceItem(BaseModel):
 
 
 class TicketEvidenceReview(BaseModel):
-    """客服核对页展示的原始记录、待核实事项和建议操作。"""
+    """客服核对页展示的原始记录、建议操作和本次证据版本。"""
 
     tracking_number: str
     latest_scan: EventView | None
@@ -150,16 +151,18 @@ class TicketEvidenceReview(BaseModel):
     recommendation: str
     next_step: SupportReplyAction | None = None
     latest_event_id: int | None
+    evidence_version: EvidenceVersion
 
 
 class TicketAssistantReply(BaseModel):
-    """供客服审核的草稿、处理建议和本次起草的来源。"""
+    """供客服审核的草稿、处理建议及起草时的证据版本。"""
 
     ticket_id: int
     report_id: int | None
     draft: str
     review: str | None = None
     latest_event_id: int | None = None
+    evidence_version: EvidenceVersion
     investigation_id: str
     prompt_version: int
     sources: list[KnowledgeSource]

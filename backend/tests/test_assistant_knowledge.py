@@ -17,6 +17,7 @@ from app.auth.models import Account
 from app.auth.service import COOKIE_NAME
 from app.core.migrations import ASSISTANT_CONTEXT_REVISION, revisions
 from app.logistics.models import TrackingEvent
+from app.logistics.signature import SignatureEvidence
 from app.main import create_app
 from app.tickets.models import Ticket, TicketCase, TicketEvent
 from app.tickets.service import record_station_report
@@ -377,6 +378,64 @@ def test_damage_review_updates_after_buyer_supplies_details(clients, monkeypatch
     published = support.post(staff + "/messages", json={"action": "progress", "text": result.json()["draft"]})
     assert published.json()["status"] == "核实中"
     assert buyer.get(public).json()["latest_reply"] == result.json()["draft"]
+
+
+@pytest.mark.parametrize("use_report", [False, True], ids=["tracking-scan", "signature-evidence"])
+def test_changed_evidence_blocks_publication_until_reviewed(clients, monkeypatch, use_report):
+    """验证直接回复和驿站反馈都在发布前核对证据，并允许复核后保留编辑稿。"""
+    app, support, buyer = clients
+    if use_report:
+        ticket_id, _, report_id, _ = add_ticket(app)
+        order = "PE-1001"
+        request = {"report_id": report_id}
+        endpoint = "feedback"
+    else:
+        order = "PE-1005"
+        created = buyer.post("/api/buyer/tickets", json={
+            "order_number": order, "issue_type": "物流异常", "title": "物流异常", "text": "请核对最新进度。",
+        })
+        assert created.status_code == 201
+        ticket_id = created.json()["id"]
+        assert support.post(f"/api/support/tickets/{ticket_id}/start").status_code == 200
+        request = {"reply_action": "progress"}
+        endpoint = "messages"
+
+    def invoke(messages):
+        """返回可编辑的固定草稿，隔离外部模型。"""
+        return SimpleNamespace(text='{"review":"等待客服复核。","draft":"这是草稿。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    detail = f"/api/support/tickets/{ticket_id}"
+    public = f"/api/buyer/tickets/{ticket_id}"
+    initial_version = support.get(detail + "/evidence").json()["evidence_version"]
+    draft_body = {**request, "message": "起草回复", "use_current_evidence": True, "evidence_version": initial_version}
+    draft = support.post(detail + "/assistant", json=draft_body)
+    assert draft.status_code == 200 and draft.json()["evidence_version"] == initial_version
+    previous = buyer.get(public).json()
+
+    # 同一个订单的证据变化可发生在没有写入任何工单事件的情况下。
+    with app.state.sessions() as db:
+        if use_report:
+            db.add(SignatureEvidence(order_number=order, scan_sequence=4, kind="station_intake",
+                                     evidence_id="NEW-STATION-REPORT", location="驿站", summary="补登记入库凭证。"))
+        else:
+            db.add(TrackingEvent(order_number=order, sequence=800, occurred_at=datetime.now(timezone.utc).isoformat(),
+                                 status="派送中", location="配送站", source="配送扫描", description="开始派送。"))
+        db.commit()
+    current = support.get(detail + "/evidence").json()
+    assert current["latest_event_id"] == draft.json()["latest_event_id"]
+    assert current["evidence_version"] != initial_version
+
+    publish_body = {"text": "客服编辑并核对后的回复。", "evidence_version": initial_version}
+    publish_body.update(request if use_report else {"action": "progress"})
+    for rejected in (support.post(detail + "/assistant", json=draft_body),
+                     support.post(f"{detail}/{endpoint}", json=publish_body)):
+        assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "ticket_evidence_changed"
+    assert buyer.get(public).json() == previous
+
+    published = support.post(f"{detail}/{endpoint}", json={**publish_body, "evidence_version": current["evidence_version"]})
+    assert published.status_code == 200
+    assert buyer.get(public).json()["latest_reply"] == publish_body["text"]
 
 
 class FakeBuyerModel(BaseChatModel):

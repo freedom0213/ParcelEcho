@@ -22,6 +22,15 @@ const steps = [
   { title: '核对证据并起草', description: '待核实的工单先点「开始核实」。有驿站反馈时，选择本次采用的反馈。直接回复时，先选处理方式。可以用 AI 助手生成处理建议和回复草稿。' },
   { title: '审核并发布', description: '核对草稿并填入回复框，编辑后点击「发布回复」。需要买家补充时，买家可在工单详情留言。给出处理结果后，由买家确认是否解决。' },
 ]
+
+const demoCases = [
+  { title: '签收争议 · PE-1001', setup: '将演示物流推进到驿站代收，买家在回音助手里提交人工核实。',
+    outcome: '驿站反馈已找到后，客服告知领取位置，买家核对后确认解决。' },
+  { title: '物流异常 · PE-1005', setup: '买家新建物流异常工单，客服核对最近的运输异常扫描。',
+    outcome: '同步进展后工单保持核实中，买家可查看公开回复。' },
+  { title: '包裹破损 · PE-1004', setup: '买家新建破损工单，描述外包装受损。客服发出补充请求。',
+    outcome: '买家补充商品状况后，工单回到核实中，助手用新增说明起草。' },
+]
 </script>
 
 <template>
@@ -67,7 +76,8 @@ const steps = [
       </div>
     </div>
 
-    <Card v-else class="rounded-2xl" role="region" aria-labelledby="guide-steps">
+    <div v-else class="grid gap-4 md:gap-6">
+    <Card class="rounded-2xl" role="region" aria-labelledby="guide-steps">
       <CardHeader>
         <CardTitle><h2 id="guide-steps" class="text-lg font-semibold">处理一张工单</h2></CardTitle>
       </CardHeader>
@@ -86,6 +96,20 @@ const steps = [
         <Button :as="RouterLink" to="/manage/tickets?status=待处理">查看待处理工单</Button>
       </CardFooter>
     </Card>
+    <Card class="rounded-2xl" role="region" aria-labelledby="guide-demos">
+      <CardHeader>
+        <CardTitle><h2 id="guide-demos" class="text-lg font-semibold">演示场景</h2></CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ul class="m-0 list-none divide-y divide-gray-100 p-0">
+          <li v-for="item in demoCases" :key="item.title" class="py-3 first:pt-0 last:pb-0">
+            <h3 class="m-0 text-sm font-semibold text-gray-800">{{ item.title }}</h3>
+            <p class="mt-1 mb-0 text-sm text-gray-600">{{ item.setup }} {{ item.outcome }}</p>
+          </li>
+        </ul>
+      </CardContent>
+    </Card>
+    </div>
   </article>
 </template>
 

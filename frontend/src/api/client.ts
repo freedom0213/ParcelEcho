@@ -62,6 +62,7 @@ export interface SupportTicket extends BuyerTicket {
   title: string
   issue_type: string
   reopen_pending: boolean
+  evidence_version: string
   investigation_id: string | null
   question: string | null
   evidence: {
@@ -78,7 +79,7 @@ export const account = ref<User | null>(null)
 export const buyerTicketNotificationVersion = ref(0)
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public status: number, message: string, public code?: string) { super(message) }
 }
 
 /** API 使用同源登录 Cookie，服务端负责判断实际访问权限。 */
@@ -94,7 +95,9 @@ export async function api<T>(path: string, body?: unknown, method = body === und
         window.location.pathname.startsWith('/manage/') ? '/manage/login' : '/login',
       )
     }
-    throw new ApiError(response.status, typeof payload.detail === 'string' ? payload.detail : '请求失败，请重试')
+    const detail = payload.detail
+    const message = typeof detail === 'string' ? detail : detail?.message
+    throw new ApiError(response.status, typeof message === 'string' ? message : '请求失败，请重试', detail?.code)
   }
   return response.status === 204 ? undefined as T : response.json()
 }

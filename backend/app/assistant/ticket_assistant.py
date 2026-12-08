@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.auth.models import Account
 from app.prompts.service import active_prompt
+from app.tickets.evidence_version import require_current_evidence
 from app.tickets.service import support_detail
 from . import service as model_service
 from .knowledge import knowledge_payload, lookup_knowledge
@@ -68,6 +69,8 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
     """核对工单与所选反馈，生成仅供客服复核的建议和草稿。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
+        if data.evidence_version:
+            require_current_evidence(data.evidence_version, ticket.evidence_version)
         reports = [event for event in ticket.events if event.kind == "station_report"]
         report = next((item for item in reports if item.id == data.report_id), None)
         if data.report_id is not None and report is None:
@@ -141,5 +144,6 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
     return TicketAssistantReply(
         ticket_id=ticket.id, report_id=report.id if report else None, draft=draft,
         review=review, latest_event_id=ticket.events[-1].id if ticket.events else None,
+        evidence_version=ticket.evidence_version,
         investigation_id=trace.number, prompt_version=version, sources=list(trace.sources.values()),
     )

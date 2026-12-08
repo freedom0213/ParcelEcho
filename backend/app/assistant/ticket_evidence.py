@@ -52,7 +52,7 @@ def _scan_gap(occurred_at: str) -> int | None:
 
 
 def _review_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None = None) -> TicketEvidenceReview:
-    """区分承运方异常、扫描停滞及近期物流更新。"""
+    """区分承运方异常、扫描停滞及近期更新，并附上所用的证据版本。"""
     tracking = _load_tracking(sessions, ticket, trace)
     latest = next(iter(tracking.events), None)
     previous = tracking.events[1] if len(tracking.events) > 1 else None
@@ -77,11 +77,12 @@ def _review_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTr
         tracking_number=tracking.order.tracking_number, latest_scan=latest, previous_scan=previous,
         scan_gap_hours=gap, signature=None, evidence=[], station_report=None, pending=pending,
         recommendation=recommendation, next_step="progress", latest_event_id=ticket.events[-1].id if ticket.events else None,
+        evidence_version=ticket.evidence_version,
     )
 
 
 def _review_damage(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None = None) -> TicketEvidenceReview:
-    """汇集买家描述和物流扫描，按材料提交进度给出下一步。"""
+    """汇集买家描述和物流扫描，给出下一步并附上所用的证据版本。"""
     tracking = _load_tracking(sessions, ticket, trace)
     statements = [event for event in ticket.events if event.kind in {"buyer_message", "reopen_requested"}]
     # 第一条买家留言是建单描述，后续留言或重开说明才代表有新材料可供客服复核。
@@ -101,6 +102,7 @@ def _review_damage(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrac
         signature=None, evidence=[], station_report=None, buyer_statements=statements,
         pending=pending, recommendation=recommendation, next_step=action,
         latest_event_id=ticket.events[-1].id if ticket.events else None,
+        evidence_version=ticket.evidence_version,
     )
 
 
@@ -130,7 +132,7 @@ def read_current_ticket_evidence(sessions: sessionmaker, ticket: SupportTicket, 
 
 
 def review_ticket_evidence(sessions: sessionmaker, user: Account, ticket_id: int) -> TicketEvidenceReview:
-    """校验客服身份，再按工单类型生成只读核对结果。"""
+    """校验客服身份，再按工单类型生成带证据版本的核对结果。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
     if ticket.issue_type == "物流异常":
@@ -167,4 +169,5 @@ def review_ticket_evidence(sessions: sessionmaker, user: Account, ticket_id: int
         tracking_number=result["运单号"], latest_scan=result["最新物流"], signature=result.get("签收"),
         evidence=result.get("凭证", []), station_report=report, pending=pending, recommendation=recommendation,
         next_step=action, latest_event_id=ticket.events[-1].id if ticket.events else None,
+        evidence_version=ticket.evidence_version,
     )

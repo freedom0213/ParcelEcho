@@ -11,6 +11,7 @@ from app.logistics.scenarios import shipment_stage
 from app.orders.models import Order
 from app.orders.service import order_detail
 from . import repository
+from .evidence_version import evidence_version, require_current_evidence
 from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
@@ -196,17 +197,20 @@ def decide_reopen(db: Session, user: Account, ticket_id: int, data: ReopenDecisi
 
 
 def support_message(db: Session, user: Account, ticket_id: int, data: SupportMessage) -> SupportTicket:
+    """核对回复依据后发布公开消息，并执行客服选择的状态操作。"""
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
+    events = repository.ticket_events(db, ticket.id) if data.action == "progress" or data.evidence_version else []
     if data.action == "progress":
-        latest = next((event for event in reversed(repository.ticket_events(db, ticket.id))
-                       if event.kind != "station_report"), None)
+        latest = next((event for event in reversed(events) if event.kind != "station_report"), None)
         if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
             db.commit()
             return support_detail(db, user, ticket_id)
+    if data.evidence_version:
+        require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
     ticket.status = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
                      "complete": WAITING_BUYER, "close": CLOSED}[data.action]
     _append(db, ticket, "reply", data.text, outcome=data.action)
@@ -264,7 +268,7 @@ def confirm_resolution(db: Session, user: Account, ticket_id: int) -> BuyerTicke
 
 
 def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
-    """把 AI 证据、原话和内部报告提供给客服。"""
+    """提供工单往来、内部核实材料以及用于校验草稿的证据版本。"""
     require_role(user, "support")
     ticket = _ticket(db, ticket_id)
     handoff = repository.source_investigation(db, ticket.id)
@@ -276,6 +280,7 @@ def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
                          question=question, title=form.title if form else "包裹签收核实",
                          issue_type=form.issue_type if form else "签收核实", reopen_pending=_reopen_pending(events),
                          evidence=handoff.evidence if handoff else None,
+                         evidence_version=evidence_version(db, ticket, events),
                          events=[TicketEventView.model_validate(e) for e in events])
 
 
@@ -315,7 +320,7 @@ def record_station_report(db: Session, ticket_id: int, outcome: str) -> int:
 
 
 def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFeedback) -> SupportTicket:
-    """依据该工单的驿站反馈发布一次公开回复。"""
+    """在写锁内校验工单依据，并按指定的驿站反馈发布公开回复。"""
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
@@ -327,6 +332,8 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     message = data.text.strip()
     if ticket.status != IN_PROGRESS or report is None or not message:
         raise HTTPException(409, "请先选择本工单的核实反馈并填写回复")
+    if data.evidence_version:
+        require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
     if report.outcome == "found":
         ticket.status = WAITING_BUYER
     else:

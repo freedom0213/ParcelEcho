@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { api, ticketTime, type SupportTicket, type TicketEvent, type TrackingEvent } from '../../api/client'
+import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TrackingEvent } from '../../api/client'
 import { ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SupportDialog from './SupportDialog.vue'
@@ -11,6 +11,9 @@ const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ close: [] }>()
 const ticket = ref<SupportTicket>()
 const draft = ref('')
+const draftEvidenceVersion = ref<string>()
+const reviewedDraftVersion = ref<string>()
+const evidenceConflict = ref(false)
 const selected = ref<number>()
 const replyAction = ref<'reply' | 'progress' | 'complete' | 'close'>('reply')
 const reopenDecision = ref<'approve' | 'reject'>('approve')
@@ -21,6 +24,8 @@ const investigationOpen = ref(false)
 const assistantMode = ref<'evidence' | 'draft'>('draft')
 const assistantToggle = ref<InstanceType<typeof Button>>()
 const replyInput = ref<HTMLTextAreaElement>()
+const evidenceHeading = ref<HTMLHeadingElement>()
+const draftRecheckButton = ref<InstanceType<typeof Button>>()
 const replyActions = {
   reply: '回复并请买家补充', progress: '同步进展，继续核实',
   complete: '提供处理结果，等待买家确认', close: '说明原因并关闭工单',
@@ -28,6 +33,7 @@ const replyActions = {
 const instruction = ref('')
 interface DraftReply {
   draft: string; review: string | null; report_id: number | null; latest_event_id: number | null
+  evidence_version: string
   prompt_version: number; sources: Source[]
 }
 interface EvidenceReview {
@@ -43,17 +49,24 @@ interface EvidenceReview {
   recommendation: string
   next_step: typeof replyAction.value | null
   latest_event_id: number | null
+  evidence_version: string
 }
 const generated = ref<{ reply: DraftReply; action: typeof replyAction.value }>()
 const { busy: generating, error: generationError, run: askAssistant } = useRequest()
 const evidenceReview = ref<EvidenceReview>()
 const { busy: checking, error: evidenceError, run: reviewEvidence } = useRequest()
 const path = '/support/tickets/' + encodeURIComponent(props.id)
-const currentEvidence = computed(() => evidenceReview.value?.latest_event_id === (ticket.value?.events.at(-1)?.id ?? null)
-  ? evidenceReview.value : undefined)
+const currentEvidence = computed(() => {
+  const snapshot = evidenceReview.value
+  if (snapshot && snapshot.evidence_version === ticket.value?.evidence_version) return snapshot
+})
+const needsDraftReview = computed(() => Boolean(draft.value.trim() && draftEvidenceVersion.value
+  && (evidenceConflict.value || draftEvidenceVersion.value !== ticket.value?.evidence_version)))
+const canConfirmDraft = computed(() => Boolean(reviewedDraftVersion.value && reviewedDraftVersion.value === ticket.value?.evidence_version))
 const isTrackingReview = computed(() => ticket.value?.issue_type === '物流异常')
 const isDamageReview = computed(() => ticket.value?.issue_type === '包裹破损')
 const usesScanReview = computed(() => isTrackingReview.value || isDamageReview.value)
+const supportsEvidenceReview = computed(() => usesScanReview.value || ticket.value?.issue_type === '签收核实')
 const evidenceTitle = computed(() => isDamageReview.value ? '破损材料' : '物流证据')
 const signature = computed(() => currentEvidence.value ? currentEvidence.value.signature : ticket.value?.evidence?.签收)
 const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'station_report') ?? [])
@@ -86,28 +99,52 @@ async function closeAssistant() {
 
 function useSuggestedReply() {
   if (draft.value.trim() || !suggestedReply.value) return
+  draftEvidenceVersion.value = undefined
   draft.value = suggestedReply.value
   replyInput.value?.focus()
 }
 function generate() {
   const reportId = selected.value
   const action = replyAction.value
+  const evidenceVersion = currentEvidence.value?.evidence_version
   return askAssistant(async () => {
     generated.value = undefined
     const reply = await api<DraftReply>(path + '/assistant', {
       message: instruction.value.trim() || '请根据当前核实情况给出处理建议，并起草面向买家的回复。',
       ...(reportId ? { report_id: reportId } : { reply_action: action }),
       use_current_evidence: Boolean(currentEvidence.value),
+      evidence_version: evidenceVersion,
     })
     generated.value = { reply, action }
   })
 }
 function checkEvidence() {
   return reviewEvidence(async () => {
-    await request()
-    evidenceReview.value = await api<EvidenceReview>(path + '/evidence')
+    const refreshed = await request()
+    if (!refreshed) return
+    const result = await api<EvidenceReview>(path + '/evidence')
+    if (result.evidence_version !== refreshed.evidence_version) throw new Error('核对期间证据有更新，请重新核对。')
+    evidenceReview.value = result
+    if (needsDraftReview.value) reviewedDraftVersion.value = result.evidence_version
     generated.value = undefined
   })
+}
+async function recheckDraft() {
+  if (supportsEvidenceReview.value) {
+    await checkEvidence()
+    await nextTick()
+    if (canConfirmDraft.value) evidenceHeading.value?.focus()
+    return
+  }
+  const refreshed = await request()
+  if (refreshed) reviewedDraftVersion.value = refreshed.evidence_version
+}
+function keepReviewedDraft() {
+  if (!canConfirmDraft.value) return
+  draftEvidenceVersion.value = reviewedDraftVersion.value
+  reviewedDraftVersion.value = undefined
+  evidenceConflict.value = false
+  replyInput.value?.focus()
 }
 function draftFromEvidence() {
   const review = currentEvidence.value
@@ -123,7 +160,8 @@ const insertionHint = computed(() => {
   const result = generated.value
   if (!result) return ''
   if (ticket.value?.status !== '核实中') return '工单进入核实中后可以填入回复。'
-  if (result.reply.latest_event_id !== (ticket.value.events.at(-1)?.id ?? null)
+  if (result.reply.evidence_version !== ticket.value.evidence_version
+    || result.reply.latest_event_id !== (ticket.value.events.at(-1)?.id ?? null)
     || result.reply.report_id !== (selected.value ?? null)
     || (!selected.value && result.action !== replyAction.value)) return '工单进展或回复方式已变化，请重新生成。'
   return draft.value.trim() ? '回复框已有内容，可在回复框继续编辑。' : ''
@@ -131,20 +169,25 @@ const insertionHint = computed(() => {
 function insertGenerated() {
   if (generated.value && !insertionHint.value) {
     draft.value = generated.value.reply.draft
+    draftEvidenceVersion.value = generated.value.reply.evidence_version
+    reviewedDraftVersion.value = undefined
+    evidenceConflict.value = false
     replyInput.value?.focus()
   }
 }
 async function request(action?: 'start' | 'feedback' | 'reopen') {
-  if (pending.value) return
+  if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
   pending.value = true
   error.value = ''
   const hadReadyReports = readyReports.value.length > 0
   try {
     if (action === 'feedback') {
+      const data = { text: draft.value.trim(), evidence_version: draftEvidenceVersion.value }
       ticket.value = selected.value
-        ? await api<SupportTicket>(path + '/feedback', { report_id: selected.value, text: draft.value.trim() })
-        : await api<SupportTicket>(path + '/messages', { action: replyAction.value, text: draft.value.trim() })
+        ? await api<SupportTicket>(path + '/feedback', { ...data, report_id: selected.value })
+        : await api<SupportTicket>(path + '/messages', { ...data, action: replyAction.value })
       draft.value = ''
+      draftEvidenceVersion.value = undefined
       replyAction.value = 'reply'
     } else if (action === 'reopen') {
       ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: draft.value.trim() })
@@ -155,7 +198,18 @@ async function request(action?: 'start' | 'feedback' | 'reopen') {
     updatedTicket.value = ticket.value
     if (!hadReadyReports) selected.value = readyReports.value.at(-1)?.id
     else if (selected.value && !readyReports.value.some(e => e.id === selected.value)) selected.value = undefined
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : '工单操作失败' }
+    return ticket.value
+  } catch (cause) {
+    if (action === 'feedback' && cause instanceof ApiError && cause.code === 'ticket_evidence_changed') {
+      evidenceConflict.value = true
+      reviewedDraftVersion.value = undefined
+      evidenceReview.value = undefined
+      pending.value = false
+      await nextTick()
+      const button = draftRecheckButton.value?.$el as HTMLElement | undefined
+      button?.focus()
+    } else error.value = cause instanceof Error ? cause.message : '工单操作失败'
+  }
   finally { pending.value = false }
 }
 onMounted(() => request())
@@ -190,7 +244,7 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <div class="evidence-heading">
           <h2>订单与物流</h2>
-          <Button v-if="usesScanReview || ticket.issue_type === '签收核实'" variant="outline" size="sm"
+          <Button v-if="supportsEvidenceReview" variant="outline" size="sm"
             :disabled="checking || pending || generating" @click="checkEvidence">
             {{ checking ? '正在核对…' : `${evidenceReview ? '重新核对' : '核对'}${evidenceTitle}` }}
           </Button>
@@ -209,7 +263,7 @@ onMounted(() => request())
           </template>
         </dl>
         <section v-if="currentEvidence" class="evidence-review" aria-live="polite" aria-labelledby="evidence-review-title">
-          <h3 id="evidence-review-title">本次核对结果</h3>
+          <h3 id="evidence-review-title" ref="evidenceHeading" tabindex="-1">本次核对结果</h3>
           <dl>
             <dt>最新物流</dt>
             <dd v-if="currentEvidence.latest_scan">
@@ -319,7 +373,17 @@ onMounted(() => request())
           <label for="support-reply">给买家的回复
             <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
           </label>
-          <Button type="submit" :disabled="pending || !draft.trim()">发布回复</Button>
+          <div v-if="needsDraftReview" class="draft-review">
+            <p role="status">工单进展或物流证据已更新，已保留你编辑的回复。</p>
+            <template v-if="canConfirmDraft">
+              <p>请对照最新记录检查回复，确认后可继续发布。</p>
+              <Button type="button" variant="outline" size="sm" :disabled="pending || checking"
+                @click="keepReviewedDraft">已核对，保留此稿</Button>
+            </template>
+            <Button v-else ref="draftRecheckButton" type="button" variant="outline" size="sm" :disabled="pending || checking || generating"
+              @click="recheckDraft">重新核对当前依据</Button>
+          </div>
+          <Button type="submit" :disabled="pending || needsDraftReview || !draft.trim()">发布回复</Button>
         </form>
         <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
         <form v-else-if="ticket.reopen_pending" @submit.prevent="request('reopen')">
@@ -403,4 +467,6 @@ textarea { resize:vertical; }
 .evidence-review dd ul { margin: 0; padding-left: 18px; }
 .damage-statements .ticket-reply { margin: 2px 0 8px; }
 .evidence-review > button { margin-top: 8px; }
+.draft-review { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.draft-review p { margin: 0 0 8px; }
 </style>
