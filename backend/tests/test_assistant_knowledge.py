@@ -438,6 +438,107 @@ def test_changed_evidence_blocks_publication_until_reviewed(clients, monkeypatch
     assert buyer.get(public).json()["latest_reply"] == publish_body["text"]
 
 
+class FakeSupportInvestigationModel(BaseChatModel):
+    """根据输入的签收扫描模拟模型选择工具，供工单调查接口测试。"""
+
+    without_tools: bool = False
+
+    @property
+    def _llm_type(self):
+        """返回测试模型在 LangChain 中的标识。"""
+        return "support-investigation-test"
+
+    def bind_tools(self, tools, **kwargs):
+        """接收工具绑定，以便真实 Agent 图执行模型请求的调用。"""
+        assert {tool.name for tool in tools} == {
+            "read_station_records", "read_delivery_proof", "read_station_feedback", "search_ticket_knowledge", "SignatureAssessment",
+        }
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        """首轮根据运单扫描选择补查，拿到工具结果后给出测试结论。"""
+        last = messages[-1]
+        if isinstance(last, ToolMessage) or self.without_tools:
+            answer = AIMessage(content="", tool_calls=[{
+                "name": "SignatureAssessment", "id": "assessment",
+                "args": {"confirmed": "已有物流扫描。", "pending": "核实实际收件情况。", "recommendation": "由客服判断下一步。"},
+            }])
+        else:
+            payload = json.loads(last.content)
+            scan = payload["签收扫描"]
+            station = scan["status"] == "驿站代收"
+            tools = ["read_station_records" if station else "read_delivery_proof"]
+            if station and payload["工单有驿站反馈"]:
+                tools.append("read_station_feedback")
+            calls = [
+                {"name": name, "args": {}, "id": name} for name in tools
+            ]
+            if "处理流程" in payload["客服问题"]:
+                calls.append({"name": "search_ticket_knowledge", "args": {"query": "驿站代收"}, "id": "knowledge"})
+            answer = AIMessage(content="", tool_calls=calls)
+        return ChatResult(generations=[ChatGeneration(message=answer)])
+
+
+def test_support_agent_routes_read_only_signature_investigation(clients, monkeypatch):
+    """覆盖待取、材料缺失、驿站后续反馈和上门凭证，以及本单权限和人工发布边界。"""
+    app, support, buyer = clients
+    monkeypatch.setattr(service, "build_model", lambda key: FakeSupportInvestigationModel())
+    with app.state.sessions() as db:
+        for _ in range(2):
+            apply_demo(db, "PE-1001", "advance")
+            db.commit()
+
+    def make_ticket(order, kind="签收核实"):
+        """通过买家入口创建可调查的工单。"""
+        response = buyer.post("/api/buyer/tickets", json={
+            "order_number": order, "title": "核对签收", "issue_type": kind, "text": "显示已签收但没收到。",
+        })
+        assert response.status_code == 201
+        return response.json()["id"]
+
+    def investigate(ticket_id, question=""):
+        """验证调查有真实追踪记录，且买家端公开状态和消息保持一致。"""
+        path = f"/api/support/tickets/{ticket_id}"
+        before = buyer.get(f"/api/buyer/tickets/{ticket_id}").json()
+        version = support.get(path).json()["evidence_version"]
+        response = support.post(path + "/assistant/investigate", json={"evidence_version": version, "question": question})
+        assert response.status_code == 200, response.text
+        assert buyer.get(f"/api/buyer/tickets/{ticket_id}").json() == before
+        item = response.json()
+        assert item["evidence_version"] == version
+        assert item["steps"][0]["tool"] == "read_signature"
+        assert read_context(support, item["investigation_id"])["ticket_id"] == ticket_id
+        if question:
+            assert [source["title"] for source in item["sources"]] == ["驿站代收处理流程"]
+        return {step["tool"]: step["evidence"] for step in item["steps"]}
+
+    receipt = make_ticket("PE-1002")
+    missing = make_ticket("PE-1001")
+    door = make_ticket("PE-1004")
+    ordinary = make_ticket("PE-1001", "物流异常")
+    assert buyer.post(f"/api/support/tickets/{receipt}/assistant/investigate", json={}).status_code == 403
+    assert support.post(f"/api/support/tickets/{ordinary}/assistant/investigate", json={}).status_code == 422
+    assert support.post("/api/support/tickets/99999/assistant/investigate", json={}).status_code == 404
+
+    steps = investigate(receipt)
+    assert "ST-5311-04" in steps["read_station_records"] and "read_delivery_proof" not in steps
+    publish_document(support, "驿站代收处理流程", "驿站代收需要核对入库和取件记录。", "support_internal")
+    assert "search_ticket_knowledge" in investigate(receipt, "请同时核对驿站代收处理流程。")
+    assert investigate(missing)["read_station_records"] == "未查到对应凭证"
+    door_steps = investigate(door)
+    assert "read_delivery_proof" in door_steps and "read_station_records" not in door_steps
+
+    assert support.post(f"/api/support/tickets/{missing}/start").status_code == 200
+    with app.state.sessions() as db:
+        record_station_report(db, missing, "found")
+    steps = investigate(missing)
+    assert steps["read_station_records"] == "未查到对应凭证" and "B-03" in steps["read_station_feedback"]
+
+    monkeypatch.setattr(service, "build_model", lambda key: FakeSupportInvestigationModel(without_tools=True))
+    skipped = support.post(f"/api/support/tickets/{receipt}/assistant/investigate", json={})
+    assert skipped.status_code == 502 and "未查全" in skipped.json()["detail"]
+
+
 class FakeBuyerModel(BaseChatModel):
     observed: SkipValidation[dict]
 

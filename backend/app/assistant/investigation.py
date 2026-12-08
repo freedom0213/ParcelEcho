@@ -3,7 +3,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.logistics.signature import find_evidence
+from app.logistics.signature import is_station_signature, latest_signature, signature_materials
 
 
 class InvestigationState(TypedDict, total=False):
@@ -27,10 +27,10 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
 
     def read_scan(state):
         def query():
+            """读取运单和最近签收扫描，构建调查子图状态。"""
             with sessions() as db:
                 tracking = read_tracking(db, state["number"])
-            scan = next((event for event in tracking.events
-                         if event.status in {"驿站代收", "已签收"}), None)
+            scan = latest_signature(tracking.events)
             return {"waybill": tracking.order.tracking_number,
                     "product": tracking.order.product,
                     "latest_scan": tracking.events[0].model_dump() if tracking.events else None,
@@ -45,10 +45,11 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
         return run_step("read_signature", query, summarize)
 
     def route(state):
+        """按扫描来源选择适用的凭证查询分支。"""
         scan = state["scan"]
         if not scan:
             return "no_signature"
-        if scan["status"] == "驿站代收" or scan["source"] == "驿站取件记录":
+        if is_station_signature(scan["status"], scan["source"]):
             return "station"
         return "proof"
 
@@ -57,12 +58,9 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
         kinds = ("station_intake", "pickup") if station else ("delivery_proof",)
 
         def query():
+            """读取当前运单的签收材料。"""
             with sessions() as db:
-                rows = find_evidence(db, state["number"], scan["sequence"], kinds)
-                return [{"材料编号": row.evidence_id, "类型": row.kind,
-                         "地点": scan["location"] if state["number"] == "PE-1002"
-                         and row.evidence_id in {"ST-5311-04", "ST-5311-05"} else row.location,
-                         "说明": row.summary} for row in rows]
+                return signature_materials(db, state["number"], scan, kinds)
 
         evidence = run_step("read_station_records" if station else "read_delivery_proof",
                              query, lambda rows: "；".join(

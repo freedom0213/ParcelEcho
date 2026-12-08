@@ -15,6 +15,7 @@ const labels: Record<string, string> = {
   list_my_orders: '列出订单', query_tracking: '查看物流', investigate_signature: '发起签收调查',
   read_signature: '读取签收扫描', read_station_records: '补查驿站记录',
   read_delivery_proof: '补查签收凭证', assess_signature: '整理调查结论并返回主 Agent',
+  read_station_feedback: '读取最近驿站反馈',
   search_ticket_knowledge: '检索工单处理资料', search_logistics_faq: '检索公开物流资料',
   answer_ready: '生成回复',
 }

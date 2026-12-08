@@ -18,7 +18,7 @@ EXCEPTION_SCANS = {"异常", "运输异常", "派送异常", "退回中", "已�
 IN_TRANSIT_SCANS = {"已揽收", "运输中", "派送中"}
 
 
-def _tracking_for_ticket(db: Session, number: str) -> TrackingView:
+def tracking_for_ticket(db: Session, number: str) -> TrackingView:
     """按已鉴权工单关联的订单号查询物流。"""
     order = db.get(Order, number)
     if order is None:
@@ -31,7 +31,7 @@ def _load_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrac
     def read_tracking():
         """在独立数据库会话中读取运单快照。"""
         with sessions() as db:
-            return _tracking_for_ticket(db, ticket.order_number)
+            return tracking_for_ticket(db, ticket.order_number)
 
     if trace:
         return trace.run("工单助手", "query_tracking", read_tracking,
@@ -110,7 +110,7 @@ def _read_signature(sessions: sessionmaker, ticket: SupportTicket, trace: RunTra
     """复用签收调查，读取签收扫描和相应凭证。"""
     if ticket.issue_type != "签收核实":
         raise HTTPException(422, "目前支持核对签收核实、物流异常和包裹破损工单")
-    return investigate(sessions, ticket.order_number, _tracking_for_ticket, trace=trace)
+    return investigate(sessions, ticket.order_number, tracking_for_ticket, trace=trace)
 
 
 def read_current_ticket_evidence(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace) -> dict:

@@ -166,3 +166,38 @@ class TicketAssistantReply(BaseModel):
     investigation_id: str
     prompt_version: int
     sources: list[KnowledgeSource]
+
+
+class SupportInvestigationRequest(BaseModel):
+    """客服提交的签收核查问题，以及页面打开时的证据版本。"""
+
+    question: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+    evidence_version: EvidenceVersion | None = None
+
+
+class SignatureAssessment(BaseModel):
+    """供客服复核的事实、证据缺口和处理建议。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+    confirmed: str = Field(min_length=1, max_length=600)
+    pending: str = Field(min_length=1, max_length=600)
+    recommendation: str = Field(min_length=1, max_length=600)
+
+
+class SupportInvestigationStep(BaseModel):
+    """调查中实际执行的一步及其结果摘要。"""
+
+    tool: str
+    status: Literal["成功", "失败"]
+    evidence: str
+    elapsed_ms: int | None = None
+
+
+class SupportInvestigationReply(BaseModel):
+    """签收核查的结果、可追溯调用记录和资料来源。"""
+
+    assessment: SignatureAssessment
+    steps: list[SupportInvestigationStep]
+    sources: list[KnowledgeSource]
+    investigation_id: str
+    evidence_version: EvidenceVersion

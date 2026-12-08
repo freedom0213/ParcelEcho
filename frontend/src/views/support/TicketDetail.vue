@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TrackingEvent } from '../../api/client'
 import { ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
+import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import SupportDialog from './SupportDialog.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import { useRequest, type Source } from './knowledge'
@@ -21,7 +22,7 @@ const pending = ref(false)
 const error = ref('')
 const assistantOpen = ref(false)
 const investigationOpen = ref(false)
-const assistantMode = ref<'evidence' | 'draft'>('draft')
+const assistantMode = ref<'evidence' | 'investigate' | 'draft'>('draft')
 const assistantToggle = ref<InstanceType<typeof Button>>()
 const replyInput = ref<HTMLTextAreaElement>()
 const evidenceHeading = ref<HTMLHeadingElement>()
@@ -408,9 +409,13 @@ onMounted(() => request())
           <div class="support-filters" role="group" aria-label="助手操作">
             <Button :variant="assistantMode === 'evidence' ? 'default' : 'outline'" size="xs"
               :aria-pressed="assistantMode === 'evidence'" @click="assistantMode = 'evidence'">查看证据</Button>
+            <Button v-if="ticket.issue_type === '签收核实'" :variant="assistantMode === 'investigate' ? 'default' : 'outline'" size="xs"
+              :aria-pressed="assistantMode === 'investigate'" @click="assistantMode = 'investigate'">AI 签收调查</Button>
             <Button :variant="assistantMode === 'draft' ? 'default' : 'outline'" size="xs"
               :aria-pressed="assistantMode === 'draft'" @click="assistantMode = 'draft'">回复草稿</Button>
           </div>
+          <SignatureInvestigationPanel v-if="ticket.issue_type === '签收核实'" v-show="assistantMode === 'investigate'"
+            :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :pending="pending" />
           <template v-if="assistantMode === 'evidence'">
             <h3>买家反馈</h3>
             <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
@@ -420,7 +425,7 @@ onMounted(() => request())
             <p v-if="!ticket.evidence">暂无 AI 调查证据。</p>
             <Button v-if="ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看完整调查记录</Button>
           </template>
-          <template v-else>
+          <template v-else-if="assistantMode === 'draft'">
             <form v-if="ticket.status === '核实中'" class="resource-fields" @submit.prevent="generate">
               <p class="muted">当前回复方式 · {{ replyMode }}</p>
               <label>起草要求（选填）<textarea v-model="instruction" rows="2" maxlength="1200" /></label>
