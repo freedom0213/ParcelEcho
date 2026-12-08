@@ -35,6 +35,8 @@ const instruction = ref('')
 interface DraftReply {
   draft: string; review: string | null; report_id: number | null; latest_event_id: number | null
   evidence_version: string
+  source_investigation_id: string | null
+  reply_action: typeof replyAction.value | null
   prompt_version: number; sources: Source[]
 }
 interface EvidenceReview {
@@ -54,6 +56,8 @@ interface EvidenceReview {
 }
 const generated = ref<{ reply: DraftReply; action: typeof replyAction.value }>()
 const { busy: generating, error: generationError, run: askAssistant } = useRequest()
+const draftInvestigation = ref<{ id: string; evidenceVersion: string }>()
+const investigationConflict = ref(false)
 const evidenceReview = ref<EvidenceReview>()
 const { busy: checking, error: evidenceError, run: reviewEvidence } = useRequest()
 const path = '/support/tickets/' + encodeURIComponent(props.id)
@@ -61,6 +65,8 @@ const currentEvidence = computed(() => {
   const snapshot = evidenceReview.value
   if (snapshot && snapshot.evidence_version === ticket.value?.evidence_version) return snapshot
 })
+const staleDraftInvestigation = computed(() => Boolean(draftInvestigation.value
+  && (investigationConflict.value || draftInvestigation.value.evidenceVersion !== ticket.value?.evidence_version)))
 const needsDraftReview = computed(() => Boolean(draft.value.trim() && draftEvidenceVersion.value
   && (evidenceConflict.value || draftEvidenceVersion.value !== ticket.value?.evidence_version)))
 const canConfirmDraft = computed(() => Boolean(reviewedDraftVersion.value && reviewedDraftVersion.value === ticket.value?.evidence_version))
@@ -105,19 +111,46 @@ function useSuggestedReply() {
   replyInput.value?.focus()
 }
 function generate() {
+  if (staleDraftInvestigation.value) return
   const reportId = selected.value
   const action = replyAction.value
-  const evidenceVersion = currentEvidence.value?.evidence_version
+  const source = draftInvestigation.value
+  const evidence = currentEvidence.value
   return askAssistant(async () => {
     generated.value = undefined
-    const reply = await api<DraftReply>(path + '/assistant', {
-      message: instruction.value.trim() || '请根据当前核实情况给出处理建议，并起草面向买家的回复。',
-      ...(reportId ? { report_id: reportId } : { reply_action: action }),
-      use_current_evidence: Boolean(currentEvidence.value),
-      evidence_version: evidenceVersion,
-    })
-    generated.value = { reply, action }
+    try {
+      const reply = await api<DraftReply>(path + '/assistant', {
+        message: instruction.value.trim() || '请根据当前核实情况给出处理建议，并起草面向买家的回复。',
+        ...(reportId ? { report_id: reportId } : { reply_action: action }),
+        ...(source ? { source_investigation_id: source.id, evidence_version: source.evidenceVersion }
+          : { use_current_evidence: Boolean(evidence), evidence_version: evidence?.evidence_version }),
+      })
+      if (source && reply.source_investigation_id !== source.id) {
+        throw new Error('草稿未能引用本次签收调查，请重试。')
+      }
+      generated.value = { reply, action: reply.reply_action ?? action }
+    } catch (cause) {
+      if (source && cause instanceof ApiError && cause.code === 'ticket_evidence_changed') {
+        investigationConflict.value = true
+        await request()
+      }
+      throw cause
+    }
   })
+}
+function draftFromInvestigation(id: string, evidenceVersion: string) {
+  if (pending.value || generating.value || ticket.value?.status !== '核实中' || draft.value.trim()) return
+  if (evidenceVersion !== ticket.value.evidence_version) return
+  draftInvestigation.value = { id, evidenceVersion }
+  investigationConflict.value = false
+  assistantMode.value = 'draft'
+  return generate()
+}
+function clearDraftInvestigation() {
+  draftInvestigation.value = undefined
+  investigationConflict.value = false
+  generated.value = undefined
+  generationError.value = ''
 }
 function checkEvidence() {
   return reviewEvidence(async () => {
@@ -150,6 +183,7 @@ function keepReviewedDraft() {
 function draftFromEvidence() {
   const review = currentEvidence.value
   if (!review?.next_step || ticket.value?.status !== '核实中' || draft.value.trim()) return
+  clearDraftInvestigation()
   const report = readyReports.value.find(item => item.id === review.station_report?.id)
   selected.value = report?.id
   replyAction.value = review.next_step
@@ -360,13 +394,13 @@ onMounted(() => request())
         <p v-else class="muted">暂无公开处理进度。</p>
         <form v-if="ticket.status === '核实中'" @submit.prevent="request('feedback')">
           <label v-if="readyReports.length">依据的反馈
-            <select v-model="selected" :disabled="pending">
+            <select v-model="selected" :disabled="pending || generating">
               <option :value="undefined">直接回复</option>
               <option v-for="report in readyReports" :key="report.id" :value="report.id">{{ report.text }}</option>
             </select>
           </label>
           <label v-if="!selected">处理方式
-            <select v-model="replyAction" :disabled="pending">
+            <select v-model="replyAction" :disabled="pending || generating">
               <option v-for="(label, value) in replyActions" :key="value" :value="value">{{ label }}</option>
             </select>
           </label>
@@ -415,7 +449,9 @@ onMounted(() => request())
               :aria-pressed="assistantMode === 'draft'" @click="assistantMode = 'draft'">回复草稿</Button>
           </div>
           <SignatureInvestigationPanel v-if="ticket.issue_type === '签收核实'" v-show="assistantMode === 'investigate'"
-            :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :pending="pending" />
+            :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :active="assistantOpen && assistantMode === 'investigate'"
+            :pending="pending || generating" :can-draft="ticket.status === '核实中'" :draft-occupied="Boolean(draft.trim())"
+            @draft="draftFromInvestigation" @refresh="request()" />
           <template v-if="assistantMode === 'evidence'">
             <h3>买家反馈</h3>
             <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
@@ -428,8 +464,18 @@ onMounted(() => request())
           <template v-else-if="assistantMode === 'draft'">
             <form v-if="ticket.status === '核实中'" class="resource-fields" @submit.prevent="generate">
               <p class="muted">当前回复方式 · {{ replyMode }}</p>
+              <template v-if="draftInvestigation">
+                <p v-if="staleDraftInvestigation" class="muted" role="status">该调查的证据已更新，请重新调查后再起草。</p>
+                <p v-else class="muted">起草依据 · 本次签收调查</p>
+                <Button v-if="staleDraftInvestigation" type="button" variant="outline" size="xs"
+                  :disabled="pending" @click="assistantMode = 'investigate'">返回签收调查</Button>
+                <Button v-else type="button" variant="ghost" size="xs" :disabled="generating"
+                  @click="clearDraftInvestigation">改用常规起草</Button>
+              </template>
               <label>起草要求（选填）<textarea v-model="instruction" rows="2" maxlength="1200" /></label>
-              <Button type="submit" size="sm" :disabled="generating || pending">{{ generating ? '正在整理工单…' : '生成处理建议与草稿' }}</Button>
+              <Button type="submit" size="sm" :disabled="generating || pending || staleDraftInvestigation">
+                {{ generating ? '正在整理工单…' : '生成处理建议与草稿' }}
+              </Button>
             </form>
             <p v-else class="muted">工单进入核实中后可以生成回复草稿。</p>
             <p v-if="generationError" class="error" role="alert">{{ generationError }}</p>

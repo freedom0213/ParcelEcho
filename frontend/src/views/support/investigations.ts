@@ -16,6 +16,7 @@ const labels: Record<string, string> = {
   read_signature: '读取签收扫描', read_station_records: '补查驿站记录',
   read_delivery_proof: '补查签收凭证', assess_signature: '整理调查结论并返回主 Agent',
   read_station_feedback: '读取最近驿站反馈',
+  reuse_signature_investigation: '复用签收调查证据',
   search_ticket_knowledge: '检索工单处理资料', search_logistics_faq: '检索公开物流资料',
   answer_ready: '生成回复',
 }

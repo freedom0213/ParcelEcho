@@ -585,6 +585,7 @@ def test_saved_signature_investigation_can_supply_current_facts_to_draft(clients
         assert payload["关联签收调查"]["编号"] == source_id
         assert "已查到的事实" not in payload["证据"]
         assert "问题解决后确认结单" in payload["发布后买家可用的操作"]
+        assert "点击「确认已解决」" in payload["发布后买家可用的操作"]
         return SimpleNamespace(text='{"review":"尚无取件记录。","draft":"已登记入库，请到驿站核对领取。"}')
 
     monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
