@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ from app.assistant.models import InvestigationHandoff, InvestigationRun
 from app.auth.models import Account
 from app.auth.service import COOKIE_NAME
 from app.core.migrations import ASSISTANT_CONTEXT_REVISION, revisions
+from app.logistics.models import TrackingEvent
 from app.main import create_app
 from app.tickets.models import Ticket, TicketCase, TicketEvent
 from app.tickets.service import record_station_report
@@ -256,6 +258,65 @@ def test_support_evidence_review_uses_live_ticket_order_and_keeps_reports_privat
     })
     assert drafted.status_code == 200 and drafted.json()["latest_event_id"] == found["latest_event_id"]
     assert buyer.get(buyer_path).json() == public_before
+
+
+def test_tracking_review_distinguishes_exception_from_scan_gap_and_publishes_progress(clients, monkeypatch):
+    app, support, buyer = clients
+    now = datetime.now(timezone.utc)
+    with app.state.sessions() as db:
+        for order, ages in {"PE-1005": (6, 10), "PE-1001": (60, 80), "PE-1003": (3, 8)}.items():
+            scans = db.scalars(select(TrackingEvent).where(TrackingEvent.order_number == order)
+                               .order_by(TrackingEvent.occurred_at.desc())).all()
+            for index, scan in enumerate(scans):
+                hours = ages[index] if index < len(ages) else ages[-1] + index
+                scan.occurred_at = (now - timedelta(hours=hours)).isoformat()
+        db.commit()
+
+    def review(order):
+        response = buyer.post("/api/buyer/tickets", json={
+            "order_number": order, "issue_type": "物流异常", "title": "物流未更新", "text": "请核实当前物流进度。",
+        })
+        assert response.status_code == 201
+        ticket_id = response.json()["id"]
+        staff = f"/api/support/tickets/{ticket_id}"
+        response = support.get(staff + "/evidence")
+        assert response.status_code == 200
+        return ticket_id, staff, response.json()
+
+    _, _, abnormal = review("PE-1005")
+    ticket_id, staff, stalled = review("PE-1001")
+    _, _, normal = review("PE-1003")
+    _, _, delivered = review("PE-1004")
+    assert abnormal["latest_scan"]["status"] == "运输异常" and "后续处置" in abnormal["pending"]
+    assert abnormal["scan_gap_hours"] == 6 and abnormal["previous_scan"]["status"] == "运输中"
+    assert stalled["latest_scan"]["status"] == "运输中" and "至少 48 小时" in stalled["pending"]
+    assert stalled["scan_gap_hours"] == 60 and stalled["signature"] is None
+    assert normal["scan_gap_hours"] == 3 and "下一节点尚无记录" in normal["pending"]
+    assert delivered["latest_scan"]["status"] == "已签收" and "小时" not in delivered["pending"]
+    assert all(item["next_step"] == "progress" for item in (abnormal, stalled, normal, delivered))
+
+    def invoke(messages):
+        prompt, payload = messages[0][1], json.loads(messages[1][1])
+        assert "不能声称已联系承运方" in prompt
+        assert "避免写成正在联系或已经发起核查" in prompt
+        assert payload["证据"]["距最近扫描小时数"] == 60
+        assert payload["证据"]["最新物流"]["sequence"] == stalled["latest_scan"]["sequence"]
+        assert "只同步已经查到的进展" in payload["发布后买家可用的操作"]
+        return SimpleNamespace(text='{"review":"向承运方核对交接。","draft":"最近扫描显示包裹在运输中，我们会继续核实。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    assert support.post(staff + "/start").status_code == 200
+    result = support.post(staff + "/assistant", json={
+        "message": "按目前记录同步物流进展", "reply_action": "progress", "use_current_evidence": True,
+    })
+    assert result.status_code == 200
+    body = {"action": "progress", "text": result.json()["draft"]}
+    first = support.post(staff + "/messages", json=body)
+    assert first.status_code == 200 and first.json()["status"] == "核实中"
+    assert support.post(staff + "/messages", json=body).json() == first.json()
+    visible = buyer.get(f"/api/buyer/tickets/{ticket_id}").json()
+    assert visible["status"] == "核实中" and visible["latest_reply"] == body["text"]
+    assert visible["unread_reply"] and visible["events"][-1]["kind"] == "reply"
 
 
 class FakeBuyerModel(BaseChatModel):

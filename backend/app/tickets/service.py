@@ -201,9 +201,16 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     ticket = _ticket(db, ticket_id)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
-    ticket.status = {"reply": WAITING_MESSAGE, "complete": WAITING_BUYER, "close": CLOSED}[data.action]
+    if data.action == "progress":
+        latest = next((event for event in reversed(repository.ticket_events(db, ticket.id))
+                       if event.kind != "station_report"), None)
+        if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
+            db.commit()
+            return support_detail(db, user, ticket_id)
+    ticket.status = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
+                     "complete": WAITING_BUYER, "close": CLOSED}[data.action]
     _append(db, ticket, "reply", data.text, outcome=data.action)
-    if data.action != "reply":
+    if data.action in {"complete", "close"}:
         _append(db, ticket, "completed" if data.action == "complete" else "closed",
                 "客服已提交处理结果，等待买家确认。" if data.action == "complete" else "客服已关闭工单。")
     db.commit()

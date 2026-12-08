@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.knowledge.schemas import KnowledgeSource
 from app.logistics.schemas import EventView
-from app.tickets.schemas import TicketEventView
+from app.tickets.schemas import SupportReplyAction, TicketEventView
 
 
 class ChatTurn(BaseModel):
@@ -120,7 +120,7 @@ class ConversationMessage(BaseModel):
 class TicketAssistantRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
-    reply_action: Literal['reply', 'complete', 'close'] | None = None
+    reply_action: SupportReplyAction | None = None
     use_current_evidence: bool = False
 
 
@@ -134,12 +134,14 @@ class SignatureEvidenceItem(BaseModel):
 class TicketEvidenceReview(BaseModel):
     tracking_number: str
     latest_scan: EventView | None
+    previous_scan: EventView | None = None
+    scan_gap_hours: int | None = None
     signature: EventView | None
     evidence: list[SignatureEvidenceItem]
     station_report: TicketEventView | None
     pending: str
     recommendation: str
-    next_step: Literal['reply', 'complete'] | None = None
+    next_step: SupportReplyAction | None = None
     latest_event_id: int | None
 
 

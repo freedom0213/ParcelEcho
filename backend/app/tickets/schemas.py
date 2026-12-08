@@ -92,8 +92,11 @@ class SupportTicketSummary(TicketSummary):
     latest_event_id: int | None
 
 
+SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']
+
+
 class SupportMessage(TicketMessage):
-    action: Literal['reply', 'complete', 'close']
+    action: SupportReplyAction
 
 
 class ReopenDecision(TicketMessage):

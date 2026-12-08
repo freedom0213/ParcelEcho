@@ -12,7 +12,7 @@ const emit = defineEmits<{ close: [] }>()
 const ticket = ref<SupportTicket>()
 const draft = ref('')
 const selected = ref<number>()
-const replyAction = ref<'reply' | 'complete' | 'close'>('reply')
+const replyAction = ref<'reply' | 'progress' | 'complete' | 'close'>('reply')
 const reopenDecision = ref<'approve' | 'reject'>('approve')
 const pending = ref(false)
 const error = ref('')
@@ -21,7 +21,10 @@ const investigationOpen = ref(false)
 const assistantMode = ref<'evidence' | 'draft'>('draft')
 const assistantToggle = ref<InstanceType<typeof Button>>()
 const replyInput = ref<HTMLTextAreaElement>()
-const replyActions = { reply: '回复并请买家补充', complete: '提供处理结果，等待买家确认', close: '说明原因并关闭工单' }
+const replyActions = {
+  reply: '回复并请买家补充', progress: '同步进展，继续核实',
+  complete: '提供处理结果，等待买家确认', close: '说明原因并关闭工单',
+}
 const instruction = ref('')
 interface DraftReply {
   draft: string; review: string | null; report_id: number | null; latest_event_id: number | null
@@ -30,12 +33,14 @@ interface DraftReply {
 interface EvidenceReview {
   tracking_number: string
   latest_scan: TrackingEvent | null
+  previous_scan: TrackingEvent | null
+  scan_gap_hours: number | null
   signature: TrackingEvent | null
   evidence: NonNullable<NonNullable<SupportTicket['evidence']>['凭证']>
   station_report: TicketEvent | null
   pending: string
   recommendation: string
-  next_step: 'reply' | 'complete' | null
+  next_step: typeof replyAction.value | null
   latest_event_id: number | null
 }
 const generated = ref<{ reply: DraftReply; action: typeof replyAction.value }>()
@@ -45,6 +50,7 @@ const { busy: checking, error: evidenceError, run: reviewEvidence } = useRequest
 const path = '/support/tickets/' + encodeURIComponent(props.id)
 const currentEvidence = computed(() => evidenceReview.value?.latest_event_id === (ticket.value?.events.at(-1)?.id ?? null)
   ? evidenceReview.value : undefined)
+const isTrackingReview = computed(() => ticket.value?.issue_type === '物流异常')
 const signature = computed(() => currentEvidence.value ? currentEvidence.value.signature : ticket.value?.evidence?.签收)
 const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'station_report') ?? [])
 const readyReports = computed(() => reports.value.filter(report =>
@@ -180,7 +186,7 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <div class="evidence-heading">
           <h2>订单与物流</h2>
-          <Button v-if="ticket.issue_type === '签收核实'" variant="outline" size="sm"
+          <Button v-if="isTrackingReview || ticket.issue_type === '签收核实'" variant="outline" size="sm"
             :disabled="checking || pending || generating" @click="checkEvidence">
             {{ checking ? '正在核对…' : evidenceReview ? '重新核对物流证据' : '核对物流证据' }}
           </Button>
@@ -189,25 +195,46 @@ onMounted(() => request())
         <dl>
           <dt>订单号</dt><dd>{{ ticket.order_number }}</dd>
           <dt>运单号</dt><dd>{{ currentEvidence?.tracking_number || ticket.evidence?.运单号 || '暂无记录' }}</dd>
-          <dt>签收记录</dt>
-          <dd v-if="signature">
-            {{ signature.status }} · {{ signature.location }} ·
-            {{ ticketTime(signature.occurred_at) }} · 事件 #{{ signature.sequence }}
-          </dd>
-          <dd v-else>暂无签收记录</dd>
+          <template v-if="!isTrackingReview">
+            <dt>签收记录</dt>
+            <dd v-if="signature">
+              {{ signature.status }} · {{ signature.location }} ·
+              {{ ticketTime(signature.occurred_at) }} · 事件 #{{ signature.sequence }}
+            </dd>
+            <dd v-else>暂无签收记录</dd>
+          </template>
         </dl>
         <section v-if="currentEvidence" class="evidence-review" aria-live="polite" aria-labelledby="evidence-review-title">
           <h3 id="evidence-review-title">本次核对结果</h3>
           <dl>
             <dt>最新物流</dt>
-            <dd v-if="currentEvidence.latest_scan">{{ currentEvidence.latest_scan.status }} · {{ currentEvidence.latest_scan.location }}</dd>
+            <dd v-if="currentEvidence.latest_scan">
+              {{ currentEvidence.latest_scan.status }} · {{ currentEvidence.latest_scan.location }}<template v-if="isTrackingReview">
+                <br>{{ ticketTime(currentEvidence.latest_scan.occurred_at) }}</template>
+            </dd>
             <dd v-else>暂无物流扫描记录</dd>
+            <template v-if="isTrackingReview && currentEvidence.scan_gap_hours !== null">
+              <dt>距最近扫描</dt>
+              <dd>{{ currentEvidence.scan_gap_hours === 0 ? '不足 1 小时' : `${currentEvidence.scan_gap_hours} 小时` }}</dd>
+            </template>
             <dt>待核实</dt><dd>{{ currentEvidence.pending }}</dd>
             <dt>建议下一步</dt><dd>{{ currentEvidence.recommendation }}</dd>
           </dl>
-          <details class="ticket-evidence">
+          <details v-if="!isTrackingReview || currentEvidence.latest_scan" class="ticket-evidence">
             <summary class="support-button small">查看原始记录</summary>
-            <dl>
+            <dl v-if="isTrackingReview">
+              <template v-if="currentEvidence.latest_scan">
+                <dt>最近扫描</dt>
+                <dd>{{ currentEvidence.latest_scan.source }} · 事件 #{{ currentEvidence.latest_scan.sequence }}<br>{{ currentEvidence.latest_scan.description }}</dd>
+              </template>
+              <template v-if="currentEvidence.previous_scan">
+                <dt>上一条扫描</dt>
+                <dd>{{ currentEvidence.previous_scan.status }} · {{ currentEvidence.previous_scan.location }}<br>
+                  {{ ticketTime(currentEvidence.previous_scan.occurred_at) }} · {{ currentEvidence.previous_scan.source }} · 事件 #{{ currentEvidence.previous_scan.sequence }}<br>
+                  {{ currentEvidence.previous_scan.description }}</dd>
+              </template>
+            </dl>
+            <dl v-else>
               <dt>签收扫描</dt>
               <dd v-if="currentEvidence.signature">
                 {{ ticketTime(currentEvidence.signature.occurred_at) }} · {{ currentEvidence.signature.location }} ·
@@ -242,7 +269,7 @@ onMounted(() => request())
         </template>
         <Button v-if="ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看买家端 AI 调查记录</Button>
       </section>
-      <section class="support-card support-detail-card">
+      <section v-if="!isTrackingReview || reports.length" class="support-card support-detail-card">
         <h2>驿站反馈 <small>内部核实记录 · 模拟</small></h2>
         <p v-if="!reports.length" class="muted">暂无驿站反馈。</p>
         <ul v-else class="ticket-timeline">
