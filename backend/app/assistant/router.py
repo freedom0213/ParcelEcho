@@ -73,4 +73,5 @@ def ticket_assistant(ticket_id: int, data: TicketAssistantRequest, request: Requ
 
 @router.get("/support/tickets/{ticket_id}/evidence", response_model=TicketEvidenceReview)
 def ticket_evidence(ticket_id: int, request: Request, user: SupportAccount):
+    """读取客服当前工单的材料和建议操作。"""
     return review_ticket_evidence(request.app.state.sessions, user, ticket_id)

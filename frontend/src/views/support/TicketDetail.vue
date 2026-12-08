@@ -38,6 +38,7 @@ interface EvidenceReview {
   signature: TrackingEvent | null
   evidence: NonNullable<NonNullable<SupportTicket['evidence']>['凭证']>
   station_report: TicketEvent | null
+  buyer_statements: TicketEvent[]
   pending: string
   recommendation: string
   next_step: typeof replyAction.value | null
@@ -51,6 +52,9 @@ const path = '/support/tickets/' + encodeURIComponent(props.id)
 const currentEvidence = computed(() => evidenceReview.value?.latest_event_id === (ticket.value?.events.at(-1)?.id ?? null)
   ? evidenceReview.value : undefined)
 const isTrackingReview = computed(() => ticket.value?.issue_type === '物流异常')
+const isDamageReview = computed(() => ticket.value?.issue_type === '包裹破损')
+const usesScanReview = computed(() => isTrackingReview.value || isDamageReview.value)
+const evidenceTitle = computed(() => isDamageReview.value ? '破损材料' : '物流证据')
 const signature = computed(() => currentEvidence.value ? currentEvidence.value.signature : ticket.value?.evidence?.签收)
 const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'station_report') ?? [])
 const readyReports = computed(() => reports.value.filter(report =>
@@ -186,16 +190,16 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <div class="evidence-heading">
           <h2>订单与物流</h2>
-          <Button v-if="isTrackingReview || ticket.issue_type === '签收核实'" variant="outline" size="sm"
+          <Button v-if="usesScanReview || ticket.issue_type === '签收核实'" variant="outline" size="sm"
             :disabled="checking || pending || generating" @click="checkEvidence">
-            {{ checking ? '正在核对…' : evidenceReview ? '重新核对物流证据' : '核对物流证据' }}
+            {{ checking ? '正在核对…' : `${evidenceReview ? '重新核对' : '核对'}${evidenceTitle}` }}
           </Button>
         </div>
         <p v-if="evidenceError" class="error" role="alert">{{ evidenceError }}</p>
         <dl>
           <dt>订单号</dt><dd>{{ ticket.order_number }}</dd>
           <dt>运单号</dt><dd>{{ currentEvidence?.tracking_number || ticket.evidence?.运单号 || '暂无记录' }}</dd>
-          <template v-if="!isTrackingReview">
+          <template v-if="!usesScanReview">
             <dt>签收记录</dt>
             <dd v-if="signature">
               {{ signature.status }} · {{ signature.location }} ·
@@ -209,7 +213,7 @@ onMounted(() => request())
           <dl>
             <dt>最新物流</dt>
             <dd v-if="currentEvidence.latest_scan">
-              {{ currentEvidence.latest_scan.status }} · {{ currentEvidence.latest_scan.location }}<template v-if="isTrackingReview">
+              {{ currentEvidence.latest_scan.status }} · {{ currentEvidence.latest_scan.location }}<template v-if="usesScanReview">
                 <br>{{ ticketTime(currentEvidence.latest_scan.occurred_at) }}</template>
             </dd>
             <dd v-else>暂无物流扫描记录</dd>
@@ -222,7 +226,19 @@ onMounted(() => request())
           </dl>
           <details v-if="!isTrackingReview || currentEvidence.latest_scan" class="ticket-evidence">
             <summary class="support-button small">查看原始记录</summary>
-            <dl v-if="isTrackingReview">
+            <dl v-if="usesScanReview">
+              <template v-if="isDamageReview">
+                <dt>买家陈述</dt>
+                <dd v-if="currentEvidence.buyer_statements.length">
+                  <ul class="damage-statements">
+                    <li v-for="(statement, index) in currentEvidence.buyer_statements" :key="statement.id">
+                      <small>{{ statement.kind === 'reopen_requested' ? '重开说明' : index === 0 ? '初次描述' : '补充说明' }} · {{ ticketTime(statement.occurred_at) }}</small>
+                      <p class="ticket-reply">{{ statement.text }}</p>
+                    </li>
+                  </ul>
+                </dd>
+                <dd v-else>暂无文字描述</dd>
+              </template>
               <template v-if="currentEvidence.latest_scan">
                 <dt>最近扫描</dt>
                 <dd>{{ currentEvidence.latest_scan.source }} · 事件 #{{ currentEvidence.latest_scan.sequence }}<br>{{ currentEvidence.latest_scan.description }}</dd>
@@ -256,7 +272,7 @@ onMounted(() => request())
           <Button v-if="currentEvidence.next_step && ticket.status === '核实中'" size="sm" variant="outline"
             :disabled="checking || pending || generating || Boolean(draft.trim())" @click="draftFromEvidence">按建议生成草稿</Button>
         </section>
-        <p v-else-if="evidenceReview" class="muted" role="status">工单进展已更新，请重新核对物流证据。</p>
+        <p v-else-if="evidenceReview" class="muted" role="status">工单进展已更新，请重新核对{{ evidenceTitle }}。</p>
         <template v-if="ticket.evidence">
           <details class="ticket-evidence">
             <summary class="support-button small">查看买家转接时的证据</summary>
@@ -269,7 +285,7 @@ onMounted(() => request())
         </template>
         <Button v-if="ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看买家端 AI 调查记录</Button>
       </section>
-      <section v-if="!isTrackingReview || reports.length" class="support-card support-detail-card">
+      <section v-if="!usesScanReview || reports.length" class="support-card support-detail-card">
         <h2>驿站反馈 <small>内部核实记录 · 模拟</small></h2>
         <p v-if="!reports.length" class="muted">暂无驿站反馈。</p>
         <ul v-else class="ticket-timeline">
@@ -385,5 +401,6 @@ textarea { resize:vertical; }
 .evidence-review { margin: 16px 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .evidence-review h3 { font-size: 15px; }
 .evidence-review dd ul { margin: 0; padding-left: 18px; }
+.damage-statements .ticket-reply { margin: 2px 0 8px; }
 .evidence-review > button { margin-top: 8px; }
 </style>

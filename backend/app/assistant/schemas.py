@@ -118,6 +118,8 @@ class ConversationMessage(BaseModel):
 
 
 class TicketAssistantRequest(BaseModel):
+    """客服起草时选用的反馈、处理方式和证据范围。"""
+
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
     reply_action: SupportReplyAction | None = None
@@ -125,6 +127,8 @@ class TicketAssistantRequest(BaseModel):
 
 
 class SignatureEvidenceItem(BaseModel):
+    """根据签收扫描查到的一份原始凭证。"""
+
     材料编号: str
     类型: str
     地点: str | None
@@ -132,6 +136,8 @@ class SignatureEvidenceItem(BaseModel):
 
 
 class TicketEvidenceReview(BaseModel):
+    """客服核对页展示的原始记录、待核实事项和建议操作。"""
+
     tracking_number: str
     latest_scan: EventView | None
     previous_scan: EventView | None = None
@@ -139,6 +145,7 @@ class TicketEvidenceReview(BaseModel):
     signature: EventView | None
     evidence: list[SignatureEvidenceItem]
     station_report: TicketEventView | None
+    buyer_statements: list[TicketEventView] = Field(default_factory=list)
     pending: str
     recommendation: str
     next_step: SupportReplyAction | None = None
@@ -146,6 +153,8 @@ class TicketEvidenceReview(BaseModel):
 
 
 class TicketAssistantReply(BaseModel):
+    """供客服审核的草稿、处理建议和本次起草的来源。"""
+
     ticket_id: int
     report_id: int | None
     draft: str

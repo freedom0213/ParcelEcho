@@ -19,13 +19,28 @@ IN_TRANSIT_SCANS = {"已揽收", "运输中", "派送中"}
 
 
 def _tracking_for_ticket(db: Session, number: str) -> TrackingView:
+    """按已鉴权工单关联的订单号查询物流。"""
     order = db.get(Order, number)
     if order is None:
         raise HTTPException(404, "工单关联订单不存在")
     return tracking_for_order(db, order)
 
 
+def _load_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None) -> TrackingView:
+    """读取工单运单，在 AI 起草时记录本次查询。"""
+    def read_tracking():
+        """在独立数据库会话中读取运单快照。"""
+        with sessions() as db:
+            return _tracking_for_ticket(db, ticket.order_number)
+
+    if trace:
+        return trace.run("工单助手", "query_tracking", read_tracking,
+                         lambda view: f"{view.order.number} · {view.order.status}")
+    return read_tracking()
+
+
 def _scan_gap(occurred_at: str) -> int | None:
+    """将带时区的扫描时间换算为距当前的完整小时数。"""
     try:
         scanned_at = datetime.fromisoformat(occurred_at)
     except ValueError:
@@ -37,12 +52,8 @@ def _scan_gap(occurred_at: str) -> int | None:
 
 
 def _review_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None = None) -> TicketEvidenceReview:
-    def read_tracking():
-        with sessions() as db:
-            return _tracking_for_ticket(db, ticket.order_number)
-
-    tracking = (trace.run("工单助手", "query_tracking", read_tracking,
-                          lambda view: f"{view.order.number} · {view.order.status}") if trace else read_tracking())
+    """区分承运方异常、扫描停滞及近期物流更新。"""
+    tracking = _load_tracking(sessions, ticket, trace)
     latest = next(iter(tracking.events), None)
     previous = tracking.events[1] if len(tracking.events) > 1 else None
     gap = _scan_gap(latest.occurred_at) if latest else None
@@ -69,16 +80,45 @@ def _review_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTr
     )
 
 
+def _review_damage(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None = None) -> TicketEvidenceReview:
+    """汇集买家描述和物流扫描，按材料提交进度给出下一步。"""
+    tracking = _load_tracking(sessions, ticket, trace)
+    statements = [event for event in ticket.events if event.kind in {"buyer_message", "reopen_requested"}]
+    # 第一条买家留言是建单描述，后续留言或重开说明才代表有新材料可供客服复核。
+    has_followup = len(statements) > 1 or any(event.kind == "reopen_requested" for event in statements)
+    if has_followup:
+        pending = "已收到买家补充，破损范围及是否影响商品仍待客服核实。"
+        recommendation, action = "核对买家的补充说明，同步已收到的信息并继续核实。", "progress"
+    elif statements:
+        pending = "已收到买家初次描述，需核对外包装和商品各自的受损情况。"
+        recommendation, action = "核对已有描述，只请买家补充尚不明确的破损细节。", "reply"
+    else:
+        pending = "工单暂未记录买家的破损描述。"
+        recommendation, action = "请买家用文字说明外包装破损部位、商品是否受损和发现时间。", "reply"
+
+    return TicketEvidenceReview(
+        tracking_number=tracking.order.tracking_number, latest_scan=next(iter(tracking.events), None),
+        signature=None, evidence=[], station_report=None, buyer_statements=statements,
+        pending=pending, recommendation=recommendation, next_step=action,
+        latest_event_id=ticket.events[-1].id if ticket.events else None,
+    )
+
+
 def _read_signature(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None = None) -> dict:
+    """复用签收调查，读取签收扫描和相应凭证。"""
     if ticket.issue_type != "签收核实":
-        raise HTTPException(422, "目前仅签收核实和物流异常工单支持物流证据核对")
+        raise HTTPException(422, "目前支持核对签收核实、物流异常和包裹破损工单")
     return investigate(sessions, ticket.order_number, _tracking_for_ticket, trace=trace)
 
 
 def read_current_ticket_evidence(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace) -> dict:
-    if ticket.issue_type != "物流异常":
+    """重新查询当前工单的材料，提供给客服草稿模型。"""
+    if ticket.issue_type == "包裹破损":
+        review = _review_damage(sessions, ticket, trace)
+    elif ticket.issue_type == "物流异常":
+        review = _review_tracking(sessions, ticket, trace)
+    else:
         return _read_signature(sessions, ticket, trace)
-    review = _review_tracking(sessions, ticket, trace)
     return {
         "运单号": review.tracking_number,
         "最新物流": review.latest_scan.model_dump() if review.latest_scan else None,
@@ -90,10 +130,13 @@ def read_current_ticket_evidence(sessions: sessionmaker, ticket: SupportTicket, 
 
 
 def review_ticket_evidence(sessions: sessionmaker, user: Account, ticket_id: int) -> TicketEvidenceReview:
+    """校验客服身份，再按工单类型生成只读核对结果。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
     if ticket.issue_type == "物流异常":
         return _review_tracking(sessions, ticket)
+    if ticket.issue_type == "包裹破损":
+        return _review_damage(sessions, ticket)
     result = _read_signature(sessions, ticket)
     report = next((event for event in reversed(ticket.events) if event.kind == "station_report"), None)
     published = report is not None and any(event.source_report_id == report.id for event in ticket.events)

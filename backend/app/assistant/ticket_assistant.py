@@ -40,9 +40,17 @@ BUYER_ACTIONS = {
     "complete": "问题解决后确认结单，问题仍存在时申请重新开启工单。此时没有留言入口，草稿不要请买家直接补充信息。",
     "close": "问题仍存在时申请重新开启工单。此时没有留言入口，草稿不要请买家直接补充信息。",
 }
+DAMAGE_PROMPT = "包裹破损工单中，买家描述只能作为待核实陈述，物流扫描无法证明包裹或商品完好，也无法判定破损责任。"
+DAMAGE_ACTION_PROMPTS = {
+    "reply": "在 review 里先列出买家已经说明的信息，再从外包装破损位置、商品是否受损和发现时间中识别缺项。"
+             "draft 只问尚未明确且需要核实的细节。已说过的细节可以复述，但不要请买家再报一遍或确认一遍。",
+    "progress": "买家此时无法留言。仍需核实的细节只写在 review，draft 仅确认已收到的陈述和客服下一步动作。"
+                "不要向买家提问或请买家提供更多信息。",
+}
 
 
 def _parse_draft(reply: str) -> tuple[str, str | None]:
+    """拆分买家草稿和客服建议，并检查草稿可填入回复框。"""
     content = reply.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     if content.startswith("{"):
         fields = json.loads(content)
@@ -57,6 +65,7 @@ def _parse_draft(reply: str) -> tuple[str, str | None]:
 
 def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
                        data: TicketAssistantRequest) -> TicketAssistantReply:
+    """核对工单与所选反馈，生成仅供客服复核的建议和草稿。"""
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
         reports = [event for event in ticket.events if event.kind == "station_report"]
@@ -106,8 +115,11 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
             "客服要求": data.message,
             "风格偏好": style,
         }
+        system_prompt = SYSTEM_PROMPT
+        if ticket.issue_type == "包裹破损":
+            system_prompt += "\n" + DAMAGE_PROMPT + "\n" + DAMAGE_ACTION_PROMPTS.get(action, "")
         response = model_service.build_model(key).invoke([
-            ("system", SYSTEM_PROMPT),
+            ("system", system_prompt),
             ("human", json.dumps(payload, ensure_ascii=False)),
         ])
         draft, review = _parse_draft(response.text)

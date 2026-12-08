@@ -197,6 +197,7 @@ def test_buyer_followup_moves_ticket_to_support_and_informs_editable_draft(clien
 
 
 def test_support_evidence_review_uses_live_ticket_order_and_keeps_reports_private(clients, monkeypatch):
+    """核对签收证据的读取范围、处理分支及公开权限。"""
     app, support, buyer = clients
 
     def create_ticket(order, issue_type="签收核实"):
@@ -214,7 +215,7 @@ def test_support_evidence_review_uses_live_ticket_order_and_keeps_reports_privat
 
     _, intake = create_ticket("PE-1002")
     missing_id, missing = create_ticket("PE-1001")
-    _, ordinary = create_ticket("PE-1001", "包裹破损")
+    _, ordinary = create_ticket("PE-1001", "订单问题")
     assert buyer.get(missing + "/evidence").status_code == 403
     assert support.get(ordinary + "/evidence").status_code == 422
     assert support.get("/api/support/tickets/99999/evidence").status_code == 404
@@ -317,6 +318,65 @@ def test_tracking_review_distinguishes_exception_from_scan_gap_and_publishes_pro
     visible = buyer.get(f"/api/buyer/tickets/{ticket_id}").json()
     assert visible["status"] == "核实中" and visible["latest_reply"] == body["text"]
     assert visible["unread_reply"] and visible["events"][-1]["kind"] == "reply"
+
+
+def test_damage_review_updates_after_buyer_supplies_details(clients, monkeypatch):
+    """覆盖破损初次核对、买家补充以及客服继续核实的跨端流程。"""
+    _, support, buyer = clients
+    original = "外包装右上角破损。"
+    extra = "今天拆箱时看到杯口缺了一角。"
+    created = buyer.post("/api/buyer/tickets", json={
+        "order_number": "PE-1004", "title": "包裹有破损", "issue_type": "包裹破损", "text": original,
+    })
+    assert created.status_code == 201
+    ticket_id = created.json()["id"]
+    staff, public = f"/api/support/tickets/{ticket_id}", f"/api/buyer/tickets/{ticket_id}"
+    assert buyer.get(staff + "/evidence").status_code == 403
+    assert support.post(staff + "/start").status_code == 200
+
+    before = buyer.get(public).json()
+    first_review = support.get(staff + "/evidence").json()
+    assert first_review["next_step"] == "reply"
+    assert first_review["latest_scan"]["status"] == "已签收"
+    assert first_review["evidence"] == [] and first_review["signature"] is None
+    assert [item["text"] for item in first_review["buyer_statements"]] == [original]
+    assert buyer.get(public).json() == before
+
+    seen = []
+
+    def invoke(messages):
+        """记录模型接收到的材料，用确定回复隔离外部服务。"""
+        prompt, payload = messages[0][1], json.loads(messages[1][1])
+        assert "无法判定破损责任" in prompt
+        assert payload["证据"]["最新物流"]["status"] == "已签收"
+        assert payload["买家原话"] == original
+        if payload["当前回复方式"] == "回复并请买家补充":
+            assert "只问尚未明确且需要核实的细节" in prompt
+        else:
+            assert "仍需核实的细节只写在 review" in prompt
+            assert "只问尚未明确且需要核实的细节" not in prompt
+        seen.append(payload)
+        return SimpleNamespace(text='{"review":"待客服核实商品情况。","draft":"您的破损说明已记录。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    assist = {"message": "根据破损核对结果准备回复", "use_current_evidence": True}
+    assert support.post(staff + "/assistant", json={**assist, "reply_action": "reply"}).status_code == 200
+    assert "初次描述" in seen[-1]["证据"]["待核实"]
+    assert support.post(staff + "/messages", json={"action": "reply", "text": "请说明商品是否有破损。"}).status_code == 200
+    supplemented = buyer.post(public + "/messages", json={"text": extra}).json()
+    assert supplemented["status"] == "核实中"
+
+    followup = support.get(staff + "/evidence").json()
+    assert followup["next_step"] == "progress" and "已收到买家补充" in followup["pending"]
+    assert followup["latest_event_id"] != first_review["latest_event_id"]
+    assert [item["text"] for item in followup["buyer_statements"]] == [original, extra]
+    result = support.post(staff + "/assistant", json={**assist, "reply_action": "progress"})
+    assert result.status_code == 200 and seen[-1]["买家最新补充或重开说明"] == extra
+    assert buyer.get(public).json() == supplemented
+
+    published = support.post(staff + "/messages", json={"action": "progress", "text": result.json()["draft"]})
+    assert published.json()["status"] == "核实中"
+    assert buyer.get(public).json()["latest_reply"] == result.json()["draft"]
 
 
 class FakeBuyerModel(BaseChatModel):
