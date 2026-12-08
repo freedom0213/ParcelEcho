@@ -1,5 +1,5 @@
 import { onMounted, ref, watch } from 'vue'
-import { api, type SupportTicketSummary } from '../../api/client'
+import { api, type SupportTicket, type SupportTicketSummary } from '../../api/client'
 
 export const ticketStatuses = [
   { label: '待核实', tone: 'amber' },
@@ -14,7 +14,26 @@ export function ticketTone(status: string) {
   return ticketStatuses.find(item => item.label === status)?.tone
 }
 
-export const updatedTicket = ref<SupportTicketSummary>()
+export function needsSupport(ticket: SupportTicketSummary) {
+  return ticket.reopen_pending || ['待核实', '核实中'].includes(ticket.status)
+}
+
+export function buyerFollowedUp(ticket: SupportTicketSummary) {
+  return ticket.status === '核实中' && ticket.latest_event_kind === 'buyer_message'
+}
+
+function priority(ticket: SupportTicketSummary) {
+  if (ticket.reopen_pending || buyerFollowedUp(ticket)) return 0
+  return needsSupport(ticket) ? 1 : 2
+}
+
+export function compareTickets(left: SupportTicketSummary, right: SupportTicketSummary) {
+  return priority(left) - priority(right)
+    || (right.latest_event_id ?? 0) - (left.latest_event_id ?? 0)
+    || right.id - left.id
+}
+
+export const updatedTicket = ref<SupportTicket>()
 
 export function useTicketQueue() {
   const tickets = ref<SupportTicketSummary[]>([])
@@ -37,7 +56,12 @@ export function useTicketQueue() {
   onMounted(load)
   watch(updatedTicket, ticket => {
     if (!ticket) return
-    tickets.value = tickets.value.map(row => row.id === ticket.id ? { ...row, status: ticket.status, reopen_pending: ticket.reopen_pending } : row)
+    const latest = ticket.events.filter(event => event.kind !== 'station_report').at(-1)
+    tickets.value = tickets.value.map(row => row.id === ticket.id ? {
+      ...row, status: ticket.status, reopen_pending: ticket.reopen_pending,
+      latest_event_kind: latest?.kind ?? null, latest_event_at: latest?.occurred_at ?? null,
+      latest_event_id: latest?.id ?? null,
+    } : row)
   })
   return { tickets, loading, error, load }
 }

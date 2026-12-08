@@ -6,9 +6,14 @@ from app.orders.models import Order
 from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 
 
-def list_tickets(db: Session) -> list[Ticket]:
-    """按最新创建顺序返回工单。"""
-    return list(db.scalars(select(Ticket).order_by(Ticket.id.desc())))
+def list_tickets(db: Session):
+    """每张工单附带最近一条公开进展。"""
+    latest = (select(TicketEvent.id).where(TicketEvent.ticket_id == Ticket.id,
+                                           TicketEvent.kind != "station_report")
+              .order_by(TicketEvent.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
+    query = (select(Ticket, TicketEvent.kind, TicketEvent.occurred_at, TicketEvent.id)
+             .outerjoin(TicketEvent, TicketEvent.id == latest).order_by(Ticket.id.desc()))
+    return db.execute(query).all()
 
 
 def tickets_awaiting_reopen(db: Session) -> set[int]:

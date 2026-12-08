@@ -87,6 +87,9 @@ class CreateTicket(TicketDraft):
 
 class SupportTicketSummary(TicketSummary):
     reopen_pending: bool
+    latest_event_kind: str | None
+    latest_event_at: str | None
+    latest_event_id: int | None
 
 
 class SupportMessage(TicketMessage):

@@ -18,12 +18,16 @@ const pending = ref(false)
 const error = ref('')
 const assistantOpen = ref(false)
 const investigationOpen = ref(false)
-const assistantMode = ref<'evidence' | 'draft'>('evidence')
+const assistantMode = ref<'evidence' | 'draft'>('draft')
 const assistantToggle = ref<InstanceType<typeof Button>>()
 const replyInput = ref<HTMLTextAreaElement>()
-const instruction = ref('请依据这张工单的核实情况，起草给买家的回复。')
-interface DraftReply { draft: string; report_id: number | null; prompt_version: number; sources: Source[] }
-const generated = ref<DraftReply>()
+const replyActions = { reply: '回复并请买家补充', complete: '提供处理结果，等待买家确认', close: '说明原因并关闭工单' }
+const instruction = ref('')
+interface DraftReply {
+  draft: string; review: string | null; report_id: number | null; latest_event_id: number | null
+  prompt_version: number; sources: Source[]
+}
+const generated = ref<{ reply: DraftReply; action: typeof replyAction.value }>()
 const { busy: generating, error: generationError, run: askAssistant } = useRequest()
 const path = '/support/tickets/' + encodeURIComponent(props.id)
 const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'station_report') ?? [])
@@ -31,6 +35,16 @@ const readyReports = computed(() => reports.value.filter(report =>
   !ticket.value?.events.some(e => e.source_report_id === report.id),
 ))
 const published = computed(() => ticket.value?.events.filter(e => e.kind !== 'station_report') ?? [])
+const latestBuyerUpdate = computed(() => {
+  const messages = published.value.filter(event => event.kind === 'buyer_message' || event.kind === 'reopen_requested')
+  const latest = messages.at(-1)
+  if (latest?.kind === 'buyer_message' && messages.length === 1 && latest.text === ticket.value?.question) return
+  return latest
+})
+const replyMode = computed(() => {
+  const report = readyReports.value.find(item => item.id === selected.value)
+  return report ? replyActions[report.outcome === 'found' ? 'complete' : 'reply'] : replyActions[replyAction.value]
+})
 const suggestedReply = computed(() => {
   const report = readyReports.value.find(item => item.id === selected.value)
   if (!report || ticket.value?.status !== '核实中') return ''
@@ -50,21 +64,37 @@ function useSuggestedReply() {
   replyInput.value?.focus()
 }
 function generate() {
+  const reportId = selected.value
+  const action = replyAction.value
   return askAssistant(async () => {
     generated.value = undefined
-    generated.value = await api<DraftReply>(path + '/assistant', { message: instruction.value.trim(), report_id: selected.value })
+    const reply = await api<DraftReply>(path + '/assistant', {
+      message: instruction.value.trim() || '请根据当前核实情况给出处理建议，并起草面向买家的回复。',
+      ...(reportId ? { report_id: reportId } : { reply_action: action }),
+    })
+    generated.value = { reply, action }
   })
 }
-const canInsert = computed(() => generated.value && ticket.value?.status === '核实中'
-  && selected.value != null && generated.value.report_id === selected.value && !draft.value.trim()
-  && generated.value.draft.length <= 1500)
+const insertionHint = computed(() => {
+  const result = generated.value
+  if (!result) return ''
+  if (ticket.value?.status !== '核实中') return '工单进入核实中后可以填入回复。'
+  if (result.reply.latest_event_id !== (ticket.value.events.at(-1)?.id ?? null)
+    || result.reply.report_id !== (selected.value ?? null)
+    || (!selected.value && result.action !== replyAction.value)) return '工单进展或回复方式已变化，请重新生成。'
+  return draft.value.trim() ? '回复框已有内容，可在回复框继续编辑。' : ''
+})
 function insertGenerated() {
-  if (canInsert.value && generated.value) { draft.value = generated.value.draft; replyInput.value?.focus() }
+  if (generated.value && !insertionHint.value) {
+    draft.value = generated.value.reply.draft
+    replyInput.value?.focus()
+  }
 }
 async function request(action?: 'start' | 'feedback' | 'reopen') {
   if (pending.value) return
   pending.value = true
   error.value = ''
+  const hadReadyReports = readyReports.value.length > 0
   try {
     if (action === 'feedback') {
       ticket.value = selected.value
@@ -79,7 +109,8 @@ async function request(action?: 'start' | 'feedback' | 'reopen') {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
     }
     updatedTicket.value = ticket.value
-    if (!readyReports.value.some(e => e.id === selected.value)) selected.value = readyReports.value.at(-1)?.id
+    if (!hadReadyReports) selected.value = readyReports.value.at(-1)?.id
+    else if (selected.value && !readyReports.value.some(e => e.id === selected.value)) selected.value = undefined
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '工单操作失败' }
   finally { pending.value = false }
 }
@@ -105,6 +136,12 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <h2>买家反馈 <small>{{ ticket.issue_type }}</small></h2>
         <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
+        <template v-if="latestBuyerUpdate">
+          <h3 class="buyer-update-title">{{ latestBuyerUpdate.kind === 'reopen_requested' ? '申请重新开启' : '买家最新补充' }}
+            <small>{{ ticketTime(latestBuyerUpdate.occurred_at) }}</small>
+          </h3>
+          <p class="ticket-reply">{{ latestBuyerUpdate.text }}</p>
+        </template>
       </section>
       <section class="support-card support-detail-card">
         <h2>订单与物流</h2>
@@ -144,7 +181,7 @@ onMounted(() => request())
         <h2>买家可见的处理进度</h2>
         <ol v-if="published.length" class="ticket-timeline">
           <li v-for="event in published" :key="event.id">
-            <small>{{ event.kind === 'buyer_message' ? '买家留言 · ' : event.kind === 'reply' ? '客服回复 · ' : '' }}{{ ticketTime(event.occurred_at) }}</small><p class="ticket-reply">{{ event.text }}</p>
+            <small>{{ event.kind === 'buyer_message' ? '买家留言 · ' : event.kind === 'reply' ? '客服回复 · ' : event.kind === 'reopen_requested' ? '申请重新开启 · ' : '' }}{{ ticketTime(event.occurred_at) }}</small><p class="ticket-reply">{{ event.text }}</p>
           </li>
         </ol>
         <p v-else class="muted">暂无公开处理进度。</p>
@@ -157,11 +194,10 @@ onMounted(() => request())
           </label>
           <label v-if="!selected">处理方式
             <select v-model="replyAction" :disabled="pending">
-              <option value="reply">回复并请买家补充</option>
-              <option value="complete">提供处理结果，等待买家确认</option>
-              <option value="close">说明原因并关闭工单</option>
+              <option v-for="(label, value) in replyActions" :key="value" :value="value">{{ label }}</option>
             </select>
           </label>
+          <p v-else class="muted">发布后将{{ replyMode }}。</p>
           <label for="support-reply">给买家的回复
             <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
           </label>
@@ -203,19 +239,25 @@ onMounted(() => request())
             <Button v-if="ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看完整调查记录</Button>
           </template>
           <template v-else>
-            <form class="resource-fields" @submit.prevent="generate">
-              <label>起草要求<textarea v-model="instruction" rows="3" maxlength="1200" required /></label>
-              <Button type="submit" size="sm" :disabled="generating || !instruction.trim()">{{ generating ? '正在生成…' : '生成 AI 草稿' }}</Button>
+            <form v-if="ticket.status === '核实中'" class="resource-fields" @submit.prevent="generate">
+              <p class="muted">当前回复方式 · {{ replyMode }}</p>
+              <label>起草要求（选填）<textarea v-model="instruction" rows="2" maxlength="1200" /></label>
+              <Button type="submit" size="sm" :disabled="generating || pending">{{ generating ? '正在整理工单…' : '生成处理建议与草稿' }}</Button>
             </form>
+            <p v-else class="muted">工单进入核实中后可以生成回复草稿。</p>
             <p v-if="generationError" class="error" role="alert">{{ generationError }}</p>
             <section v-if="generated" aria-live="polite">
-              <h3>回复草稿</h3><small>Prompt v{{ generated.prompt_version }}<template v-if="generated.report_id"> · 驿站反馈 #{{ generated.report_id }}</template></small>
-              <p class="ticket-reply">{{ generated.draft }}</p>
-              <details v-if="generated.sources.length"><summary class="support-button small">引用资料（{{ generated.sources.length }}）</summary>
-                <p v-for="source in generated.sources" :key="source.chunk_id">{{ source.title }} · v{{ source.version }} · 片段 {{ source.position }}</p>
-              </details><p v-else class="muted">本次草稿未引用知识片段。</p>
-              <Button size="sm" variant="outline" :disabled="!canInsert || pending" @click="insertGenerated">填入待审核回复</Button>
-              <small v-if="!canInsert">可在核实中将草稿填入空回复框。需选中同一条待发布的驿站反馈，回复上限为 1500 字。</small>
+              <template v-if="generated.reply.review">
+                <h3>处理建议 <small>仅客服可见</small></h3>
+                <p class="ticket-reply">{{ generated.reply.review }}</p>
+              </template>
+              <h3>给买家的回复草稿</h3>
+              <p class="ticket-reply">{{ generated.reply.draft }}</p>
+              <details v-if="generated.reply.sources.length"><summary class="support-button small">引用资料（{{ generated.reply.sources.length }}）</summary>
+                <p v-for="source in generated.reply.sources" :key="source.chunk_id">{{ source.title }} · v{{ source.version }} · 片段 {{ source.position }}</p>
+              </details>
+              <Button size="sm" variant="outline" :disabled="Boolean(insertionHint) || pending" @click="insertGenerated">填入回复框</Button>
+              <p v-if="insertionHint" class="muted">{{ insertionHint }}</p>
             </section>
             <template v-if="suggestedReply">
               <h3>驿站反馈模板</h3>
@@ -236,4 +278,5 @@ onMounted(() => request())
 select,textarea { display:block; width:100%; margin-top:6px; padding:10px; font:inherit;
   border:1px solid var(--line); border-radius:8px; color:inherit; background:white; }
 textarea { resize:vertical; }
+.buyer-update-title { margin-top: 16px; font-size: 14px; }
 </style>

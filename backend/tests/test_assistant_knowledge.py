@@ -109,7 +109,7 @@ def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing
 
     def invoke(messages):
         seen.append((messages[0][1], json.loads(messages[1][1])))
-        return SimpleNamespace(text="核实暂未找到，需继续核对交接。")
+        return SimpleNamespace(text=json.dumps({"review": "再核对快递交接记录。", "draft": "核实暂未找到，需继续核对交接。"}))
 
     monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
     request = {"message": "按驿站代收流程写回复", "report_id": first_report}
@@ -124,6 +124,7 @@ def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing
     assert result.status_code == 200
     reply = result.json()
     assert reply["ticket_id"] == ticket_id and reply["report_id"] == first_report
+    assert reply["review"] == "再核对快递交接记录。" and reply["latest_event_id"] == last_report
     assert reply["prompt_version"] == version and reply["draft"] == "核实暂未找到，需继续核对交接。"
     assert [item["document_id"] for item in reply["sources"]] == [doc_id]
     rules, payload = seen[0]
@@ -142,6 +143,50 @@ def test_ticket_draft_uses_active_style_and_selected_evidence_without_publishing
     assert context["prompt_key"] == SUPPORT_SCENE and context["prompt_version"] == version
     assert read_context(support, LEGACY_RUN) is None
     assert support.post(endpoint, json={"message": "准备回复"}).json()["report_id"] == last_report
+    direct = support.post(endpoint, json={"message": "直接关闭说明", "reply_action": "close"})
+    assert direct.json()["report_id"] is None
+    assert seen[-1][1]["当前回复方式"] == "说明原因并关闭工单"
+
+
+def test_buyer_followup_moves_ticket_to_support_and_informs_editable_draft(clients, monkeypatch):
+    _, support, buyer = clients
+    created = buyer.post("/api/buyer/tickets", json={
+        "order_number": "PE-1001", "title": "外箱破损", "issue_type": "包裹破损", "text": "外箱有破损。",
+    }).json()
+    buyer_path = f"/api/buyer/tickets/{created['id']}"
+    detail = f"/api/support/tickets/{created['id']}"
+
+    def queue_row():
+        return next(row for row in support.get("/api/support/tickets").json() if row["id"] == created["id"])
+
+    assert support.post(detail + "/start").status_code == 200
+    assert queue_row()["latest_event_kind"] == "started"
+    assert support.post(detail + "/messages", json={"action": "reply", "text": "请补充破损位置。"}).status_code == 200
+    assert queue_row()["status"] == "待买家补充"
+    updated = buyer.post(buyer_path + "/messages", json={"text": "外箱右上角破损。"}).json()
+    latest = updated["events"][-1]
+    row = queue_row()
+    assert row["status"] == "核实中" and row["latest_event_kind"] == "buyer_message"
+    assert row["latest_event_id"] == latest["id"] and row["latest_event_at"] == latest["occurred_at"]
+
+    def invoke(messages):
+        payload = json.loads(messages[1][1])
+        assert payload["买家最新补充或重开说明"] == "外箱右上角破损。"
+        assert payload["近期往来"][-2] == {"类型": "reply", "内容": "请补充破损位置。"}
+        assert payload["当前回复方式"] == "回复并请买家补充"
+        assert payload["驿站反馈"] is None
+        return SimpleNamespace(text='{"review":"还缺商品情况。","draft":"请说明商品是否受损。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    result = support.post(detail + "/assistant", json={"message": "准备回复", "reply_action": "reply"})
+    assert result.status_code == 200
+    assert result.json()["latest_event_id"] == latest["id"] and result.json()["report_id"] is None
+    assert buyer.get(buyer_path).json() == updated
+    edited = "您好，请补充商品是否受损。"
+    assert support.post(detail + "/messages", json={"action": "reply", "text": edited}).status_code == 200
+    visible = buyer.get(buyer_path).json()
+    assert visible["status"] == "待买家补充" and visible["events"][-1]["text"] == edited
+    assert queue_row()["latest_event_kind"] == "reply"
 
 
 class FakeBuyerModel(BaseChatModel):

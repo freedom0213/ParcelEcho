@@ -118,12 +118,15 @@ class ConversationMessage(BaseModel):
 class TicketAssistantRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     report_id: int | None = Field(default=None, ge=1)
+    reply_action: Literal['reply', 'complete', 'close'] | None = None
 
 
 class TicketAssistantReply(BaseModel):
     ticket_id: int
     report_id: int | None
     draft: str
+    review: str | None = None
+    latest_event_id: int | None = None
     investigation_id: str
     prompt_version: int
     sources: list[KnowledgeSource]

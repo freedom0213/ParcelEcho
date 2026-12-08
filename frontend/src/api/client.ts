@@ -29,8 +29,16 @@ export interface TrackingView {
   remaining_nodes?: { location: string; coordinates: [number, number] }[]
 }
 export interface Ticket { id: number; order_number: string; status: string }
-export interface SupportTicketSummary extends Ticket { reopen_pending: boolean }
-export interface TicketEvent { id: number; kind: string; text: string; occurred_at: string; source_report_id?: number | null }
+export interface SupportTicketSummary extends Ticket {
+  reopen_pending: boolean
+  latest_event_kind: string | null
+  latest_event_at: string | null
+  latest_event_id: number | null
+}
+export interface TicketEvent {
+  id: number; kind: string; text: string; occurred_at: string
+  outcome?: string | null; source_report_id?: number | null
+}
 export interface BuyerTicket extends Ticket { events: TicketEvent[] }
 export interface BuyerTicketSummary extends Ticket {
   product: string

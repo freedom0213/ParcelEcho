@@ -78,7 +78,9 @@ def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
     require_role(user, "support")
     pending = repository.tickets_awaiting_reopen(db)
     return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
-                                 reopen_pending=ticket.id in pending) for ticket in repository.list_tickets(db)]
+                                 reopen_pending=ticket.id in pending, latest_event_kind=kind,
+                                 latest_event_at=occurred_at, latest_event_id=event_id)
+            for ticket, kind, occurred_at, event_id in repository.list_tickets(db)]
 
 
 def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | None = None) -> BuyerTicket:

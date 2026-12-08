@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TicketTable from './TicketTable.vue'
-import { ticketStatuses, useTicketQueue } from './ticketQueue'
+import { compareTickets, needsSupport, ticketStatuses, useTicketQueue } from './ticketQueue'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,10 +18,10 @@ const matching = computed(() => {
   const needle = query.value.trim().toLowerCase().replace(/^#/, '')
   return tickets.value.filter(ticket => {
     const matchesStatus = status.value === '待处理'
-      ? ticket.reopen_pending || ['待核实', '核实中'].includes(ticket.status)
+      ? needsSupport(ticket)
       : !status.value || ticket.status === status.value
     return matchesStatus && (!needle || String(ticket.id).includes(needle) || ticket.order_number.toLowerCase().includes(needle))
-  })
+  }).sort(compareTickets)
 })
 
 function updateFilters(nextStatus: string, nextQuery: string) {

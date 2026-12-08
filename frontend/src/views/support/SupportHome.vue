@@ -5,7 +5,7 @@ import TicketIcon from '../../components/tailadmin/TicketIcon.vue'
 import TimeIcon from '../../components/tailadmin/TimeIcon.vue'
 import SupportMetricCard from './SupportMetricCard.vue'
 import TicketTable from './TicketTable.vue'
-import { ticketStatuses, useTicketQueue } from './ticketQueue'
+import { compareTickets, needsSupport, ticketStatuses, useTicketQueue } from './ticketQueue'
 
 const { tickets, error, loading, load } = useTicketQueue()
 const distribution = computed(() => [
@@ -17,7 +17,7 @@ const distribution = computed(() => [
   ...status,
   count: tickets.value.filter(ticket => ticket.status === status.label).length,
 })))
-const pending = computed(() => tickets.value.filter(ticket => ['待核实', '核实中'].includes(ticket.status)))
+const pending = computed(() => tickets.value.filter(needsSupport).sort(compareTickets))
 </script>
 
 <template>
