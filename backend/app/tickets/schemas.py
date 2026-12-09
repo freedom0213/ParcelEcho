@@ -1,6 +1,7 @@
+from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 EvidenceVersion = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -52,6 +53,7 @@ class BuyerTicketDetail(BuyerTicketSummary):
 
 
 TicketPriority = Literal["高", "普通", "低"]
+TicketIssue = Literal["签收核实", "物流异常", "包裹破损", "订单问题", "其他订单问题"]
 
 
 class TicketStaff(BaseModel):
@@ -129,7 +131,7 @@ class TicketMessage(BaseModel):
 
 class TicketDraft(TicketMessage):
     title: str = Field(min_length=1, max_length=80)
-    issue_type: Literal['签收核实', '物流异常', '包裹破损', '订单问题', '其他订单问题']
+    issue_type: TicketIssue
 
 
 class LegacyTicketConfirmation(BaseModel):
@@ -150,6 +152,84 @@ class SupportTicketSummary(TicketSummary, TicketAccess):
     pending_follow_up_count: int
     title: str
     issue_type: str
+
+
+TicketQueueName = Literal["claim", "mine", "follow_up", "all", "feedback", "reopen",
+                          "active", "attention", "waiting", "resolved_today"]
+TicketSource = Literal["buyer", "assistant", "legacy"]
+TicketInvestigationState = Literal["none", "recorded", "failed"]
+
+
+class TicketQueueQuery(BaseModel):
+    """校验服务端队列、组合筛选、排序与分页参数。"""
+
+    queue: TicketQueueName = "all"
+    q: str = Field(default="", max_length=100)
+    ticket_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    order: str = Field(default="", max_length=64)
+    tracking: str = Field(default="", max_length=64)
+    title: str = Field(default="", max_length=80)
+    issue_type: TicketIssue | None = None
+    status: Literal["待核实", "核实中", "待买家确认", "待买家补充", "已解决", "已关闭"] | None = None
+    source: TicketSource | None = None
+    investigation: TicketInvestigationState | None = None
+    assignee: str | None = Field(default=None, pattern=r"^(me|unassigned|[1-9][0-9]{0,17})$")
+    priority: TicketPriority | None = None
+    has_follow_up: bool | None = None
+    created_from: date | None = None
+    created_to: date | None = None
+    updated_from: date | None = None
+    updated_to: date | None = None
+    sort: Literal["task", "updated_desc", "created_desc", "created_asc", "priority"] = "task"
+    page: int = Field(default=1, ge=1, le=1_000_000)
+    page_size: int = Field(default=20, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def check_dates(self) -> "TicketQueueQuery":
+        """拒绝开始日期晚于结束日期的筛选。"""
+        for start, end in ((self.created_from, self.created_to), (self.updated_from, self.updated_to)):
+            if start and end and start > end:
+                raise ValueError("开始日期必须早于或等于结束日期")
+        return self
+
+
+class TicketQueueRow(SupportTicketSummary):
+    """工单表格使用的运单、创建来源、实际调查记录及时间。"""
+
+    tracking_number: str | None
+    source: TicketSource
+    investigation: TicketInvestigationState | None
+    created_at: str | None
+    updated_at: str | None
+    latest_reply_at: str | None
+
+
+class TicketQueuePage(BaseModel):
+    """返回筛选后的完整计数和当前页的工单。"""
+
+    items: list[TicketQueueRow]
+    total: int
+    page: int
+    page_size: int
+
+
+class RecentTicketAssignment(BaseModel):
+    """管理员工作台可以跳转的近期领取及分派记录。"""
+
+    ticket_id: int
+    title: str
+    assignee: str
+    action: Literal["claim", "assign", "transfer"]
+    occurred_at: str
+
+
+class TicketWorkbench(BaseModel):
+    """使用相同队列口径的工作台计数与近期任务。"""
+
+    counts: dict[str, int]
+    attention: list[TicketQueueRow]
+    follow_ups: list[TicketQueueRow]
+    recent_assignments: list[RecentTicketAssignment]
 
 
 SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']

@@ -1,65 +1,84 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { account } from '../../api/client'
+import { account, ticketTime, type TicketQueuePage, type TicketWorkbench } from '../../api/client'
 import TicketIcon from '../../components/tailadmin/TicketIcon.vue'
 import TimeIcon from '../../components/tailadmin/TimeIcon.vue'
 import PageIcon from '../../components/tailadmin/PageIcon.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TicketTable from './TicketTable.vue'
 import StaffLoading from './StaffLoading.vue'
-import { buyerFollowedUp, compareTickets, needsSupport, ticketStatuses, useTicketQueue } from './ticketQueue'
+import { useTicketResource } from './ticketQueue'
 
-const { tickets, error, loading, load } = useTicketQueue()
-const queue = ref<'active' | 'follow-up'>('active')
-const active = computed(() => tickets.value.filter(needsSupport).sort(compareTickets))
-const followUp = computed(() => tickets.value.filter(item => item.pending_follow_up_count > 0).sort(compareTickets))
-const attention = computed(() => active.value.filter(ticket => ticket.reopen_pending || buyerFollowedUp(ticket)))
-const rows = computed(() => (queue.value === 'active' ? active.value : followUp.value).slice(0, 6))
-const distribution = computed(() => ticketStatuses.map(status => ({
-  ...status, count: tickets.value.filter(ticket => ticket.status === status.label).length,
-})).filter(item => item.count > 0))
+const admin = computed(() => account.value?.role === 'admin')
+const queue = ref<'active' | 'follow_up' | 'attention' | 'mine_active'>('active')
+const listQuery = computed(() => queue.value === 'mine_active'
+  ? { queue: 'active', assignee: 'me' } : { queue: queue.value })
+const { data: workbench, loading, error, load } = useTicketResource<TicketWorkbench>(() => '/support/ticket-workbench')
+const tasks = useTicketResource<TicketQueuePage>(() => '/support/ticket-queue?' + new URLSearchParams(
+  queue.value === 'mine_active' ? { queue: 'active', assignee: 'me', page_size: '6' } : { queue: queue.value, page_size: '6' },
+))
+const tabs = computed(() => [
+  { key: 'active', label: admin.value ? '全局待处理' : '我的待处理' },
+  { key: 'follow_up', label: '待跟进' },
+  { key: 'attention', label: '买家反馈与重开' },
+  ...(admin.value ? [{ key: 'mine_active', label: '我的待处理' }] as const : []),
+] as const)
 const metrics = computed(() => [
-  { title: '待处理工单', count: active.value.length, icon: TimeIcon, filter: '待处理', color: 'blue' },
-  { title: '有待跟进的工单', count: followUp.value.length, icon: PageIcon, filter: '待跟进', color: 'amber' },
-  { title: '全部工单', count: tickets.value.length, icon: TicketIcon, filter: '', color: 'neutral' },
-])
+  { key: 'claim', title: '公共待领取', icon: TicketIcon, color: 'neutral' },
+  { key: 'active', title: admin.value ? '全局待处理' : '我的待处理', icon: TimeIcon, color: 'blue' },
+  { key: 'follow_up', title: admin.value ? '全局待跟进' : '我的待跟进', icon: PageIcon, color: 'amber' },
+  { key: 'attention', title: '买家反馈与重开', icon: TicketIcon, color: 'blue' },
+  { key: admin.value ? 'mine_active' : 'waiting', title: admin.value ? '我的待处理' : '等待买家确认', icon: TimeIcon, color: 'neutral' },
+  { key: 'resolved_today', title: '今日已解决', icon: PageIcon, color: 'neutral' },
+] as const)
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Shanghai' }).format(new Date())
 </script>
 
 <template>
   <article class="support-page staff-workbench">
     <header class="staff-workbench-head">
-      <div><p class="staff-workbench-date">{{ date }}</p><h1>工作台</h1><p>{{ account?.display_name }}，在这里查看需要处理的工单。</p></div>
+      <div>
+        <p class="staff-workbench-date">{{ date }} · {{ admin ? '管理员' : '普通客服' }}</p>
+        <h1>工作台</h1>
+        <p>{{ account?.display_name }}，{{ admin ? '查看全局工单并安排处理。' : '查看你的待处理任务或领取新工单。' }}</p>
+      </div>
       <RouterLink class="support-button" to="/manage/tickets">进入工单管理 <span aria-hidden="true">→</span></RouterLink>
     </header>
-    <StaffLoading v-if="loading" label="正在加载工作台…" />
-    <div v-else-if="error" class="support-card support-message" role="alert">
+    <StaffLoading v-if="loading && !workbench" label="正在加载工作台…" />
+    <div v-if="error" class="support-card support-message" role="alert">
       <p>{{ error }}</p><Button variant="outline" @click="load">重新加载</Button>
     </div>
-    <template v-else>
-      <div class="staff-dashboard-metrics" aria-label="工单概况">
-        <RouterLink v-for="metric in metrics" :key="metric.title" class="staff-metric" :data-tone="metric.color"
-          :to="{ path: '/manage/tickets', query: metric.filter ? { status: metric.filter } : {} }">
-          <div><span>{{ metric.title }}</span><strong>{{ metric.count }}</strong></div>
+    <template v-if="workbench">
+      <div class="staff-dashboard-metrics" aria-label="工单概况" :aria-busy="loading">
+        <RouterLink v-for="metric in metrics" :key="metric.key" class="staff-metric" :data-tone="metric.color"
+          :to="{ path: '/manage/tickets', query: metric.key === 'mine_active' ? { queue: 'active', assignee: 'me' } : { queue: metric.key } }">
+          <div><span>{{ metric.title }}</span><strong>{{ workbench.counts[metric.key] }}</strong></div>
           <component :is="metric.icon" aria-hidden="true" />
         </RouterLink>
       </div>
       <div class="staff-workbench-grid">
-        <section class="support-card staff-queue-pane" aria-labelledby="staff-queue-heading">
-          <header class="support-card-head"><h2 id="staff-queue-heading">处理队列</h2></header>
-          <div class="staff-ticket-tabs staff-queue-tabs" role="group" aria-label="选择队列">
-            <button type="button" :aria-pressed="queue === 'active'" @click="queue = 'active'">待处理 <span>{{ active.length }}</span></button>
-            <button type="button" :aria-pressed="queue === 'follow-up'" @click="queue = 'follow-up'">待跟进 <span>{{ followUp.length }}</span></button>
+        <section class="support-card staff-queue-pane" aria-labelledby="staff-queue-heading" :aria-busy="tasks.loading.value">
+          <header class="support-card-head task-heading">
+            <h2 id="staff-queue-heading">处理队列</h2>
+            <RouterLink :to="{ path: '/manage/tickets', query: listQuery }">查看完整队列</RouterLink>
+          </header>
+          <div class="staff-ticket-tabs staff-queue-tabs" role="group" aria-label="选择工作台队列">
+            <button v-for="tab in tabs" :key="tab.key" type="button" :aria-pressed="queue === tab.key" @click="queue = tab.key">
+              {{ tab.label }} <span>{{ workbench.counts[tab.key] }}</span>
+            </button>
           </div>
-          <TicketTable v-if="rows.length" :tickets="rows" />
-          <p v-else class="support-message">{{ queue === 'active' ? '当前没有待处理工单。' : '当前没有待跟进工单。' }}</p>
+          <p class="task-sort muted">优先处理重开申请、买家新反馈和待跟进工单。同类任务按优先级和等待时间排列。</p>
+          <p v-if="tasks.error.value" class="support-message error" role="alert">{{ tasks.error.value }}</p>
+          <StaffLoading v-if="tasks.loading.value && !tasks.data.value" label="正在加载队列…" />
+          <TicketTable v-if="tasks.data.value" :tickets="tasks.data.value.items" :return-query="listQuery" compact
+            empty-message="当前队列暂无工单。" />
         </section>
         <aside class="staff-workbench-aside">
           <section class="support-card" aria-labelledby="staff-attention-heading">
-            <header class="support-card-head"><h2 id="staff-attention-heading">需要关注</h2><span>{{ attention.length }}</span></header>
-            <ul v-if="attention.length" class="staff-attention-list">
-              <li v-for="ticket in attention.slice(0, 4)" :key="ticket.id">
-                <RouterLink :to="'/manage/tickets/' + ticket.id">
+            <header class="support-card-head"><h2 id="staff-attention-heading">需要关注</h2><span>{{ workbench.counts.attention }}</span></header>
+            <ul v-if="workbench.attention.length" class="staff-attention-list">
+              <li v-for="ticket in workbench.attention" :key="ticket.id">
+                <RouterLink :to="{ path: '/manage/tickets/' + ticket.id, query: { queue: 'attention' } }">
                   <strong>{{ ticket.title }}</strong>
                   <small>{{ ticket.reopen_pending ? '待审核重开' : '买家已补充' }} · #{{ ticket.id }}</small>
                 </RouterLink>
@@ -67,20 +86,38 @@ const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', w
             </ul>
             <p v-else class="support-message">暂无买家补充或待审核的重开申请。</p>
           </section>
-          <section class="support-card" aria-labelledby="staff-distribution-heading">
-            <header class="support-card-head"><h2 id="staff-distribution-heading">工单状态</h2></header>
-            <ul v-if="distribution.length" class="staff-state-list">
-              <li v-for="item in distribution" :key="item.label">
-                <RouterLink :to="{ path: '/manage/tickets', query: { status: item.label } }">
-                  <span>{{ item.label }}</span><strong>{{ item.count }}</strong>
-                  <i aria-hidden="true" :style="{ '--state-share': (item.count / tickets.length * 100) + '%' }"></i>
+          <section class="support-card" aria-labelledby="staff-follow-up-heading">
+            <header class="support-card-head"><h2 id="staff-follow-up-heading">近期跟进</h2></header>
+            <ul v-if="workbench.follow_ups.length" class="staff-attention-list">
+              <li v-for="ticket in workbench.follow_ups" :key="ticket.id">
+                <RouterLink :to="{ path: '/manage/tickets/' + ticket.id, query: { queue: 'follow_up' } }">
+                  <strong>{{ ticket.title }}</strong>
+                  <small>{{ ticket.pending_follow_up_count }} 条待跟进 · {{ ticket.assignee?.display_name ?? '未分配' }}</small>
                 </RouterLink>
               </li>
             </ul>
-            <p v-else class="support-message">暂无可统计的工单。</p>
+            <p v-else class="support-message">暂无待跟进事项。</p>
+          </section>
+          <section v-if="admin" class="support-card" aria-labelledby="staff-assignment-heading">
+            <header class="support-card-head"><h2 id="staff-assignment-heading">近期分派</h2></header>
+            <ul v-if="workbench.recent_assignments.length" class="staff-attention-list">
+              <li v-for="item in workbench.recent_assignments" :key="item.ticket_id + ':' + item.occurred_at">
+                <RouterLink :to="'/manage/tickets/' + item.ticket_id">
+                  <strong>{{ item.title }}</strong>
+                  <small>{{ item.action === 'transfer' ? '转派给' : '分配给' }} {{ item.assignee }} · {{ ticketTime(item.occurred_at) }}</small>
+                </RouterLink>
+              </li>
+            </ul>
+            <p v-else class="support-message">暂无分派记录。</p>
           </section>
         </aside>
       </div>
     </template>
   </article>
 </template>
+
+<style scoped>
+.task-heading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.task-heading a { font-size: 13px; }
+.task-sort { padding: 8px 16px; margin: 0; font-size: 13px; }
+</style>

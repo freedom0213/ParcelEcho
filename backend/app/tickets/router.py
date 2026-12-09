@@ -1,10 +1,13 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
                       PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
-                      SetTicketPriority, TicketMessage, TicketNotification, TicketReadMark, TicketStaff,
+                      SetTicketPriority, TicketMessage, TicketNotification, TicketQueuePage, TicketQueueQuery,
+                      TicketReadMark, TicketStaff, TicketWorkbench,
                       VerificationFollowUpResult, VerificationNote)
 
 router = APIRouter(prefix="/api", tags=["人工核实"])
@@ -70,6 +73,18 @@ def list_tickets(user: CurrentAccount, db: Database):
     return service.list_tickets(db, user)
 
 
+@router.get("/support/ticket-queue", response_model=TicketQueuePage)
+def ticket_queue(filters: Annotated[TicketQueueQuery, Query()], user: SupportAccount, db: Database):
+    """按已授权的队列、组合筛选及分页读取工单。"""
+    return service.ticket_queue(db, user, filters)
+
+
+@router.get("/support/ticket-workbench", response_model=TicketWorkbench)
+def ticket_workbench(user: SupportAccount, db: Database):
+    """返回与工单队列使用相同权限口径的工作台数据。"""
+    return service.ticket_workbench(db, user)
+
+
 @router.get("/support/tickets/{ticket_id}", response_model=SupportTicket)
 def detail(ticket_id: int, user: CurrentAccount, db: Database):
     """返回工单详情，并按归属控制内部核实材料的可见范围。"""
@@ -77,9 +92,9 @@ def detail(ticket_id: int, user: CurrentAccount, db: Database):
 
 
 @router.get("/support/ticket-assignees", response_model=list[TicketStaff])
-def assignable_staff(user: SupportAccount, db: Database):
-    """供管理员选择工单接手人。"""
-    return service.assignable_staff(db, user)
+def assignable_staff(user: SupportAccount, db: Database, include_inactive: bool = False):
+    """供管理员选择可接手的成员或筛选历史负责人。"""
+    return service.assignable_staff(db, user, include_inactive=include_inactive)
 
 
 @router.post("/support/tickets/{ticket_id}/claim", response_model=SupportTicket)

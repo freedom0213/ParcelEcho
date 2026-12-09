@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session
 
 from app.assistant.repository import owned_handoff
@@ -10,12 +10,13 @@ from app.auth.service import require_role
 from app.logistics.scenarios import shipment_stage
 from app.orders.models import Order
 from app.orders.service import order_detail
-from . import repository
+from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
 from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm, TicketRead
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
-                      TicketAccess, TicketAssignmentView, TicketNotification, TicketPriority, TicketStaff, VerificationNote)
+                      RecentTicketAssignment, TicketAccess, TicketAssignmentView, TicketNotification, TicketPriority,
+                      TicketQueuePage, TicketQueueQuery, TicketQueueRow, TicketStaff, TicketWorkbench, VerificationNote)
 
 PENDING = "待核实"
 IN_PROGRESS = "核实中"
@@ -141,11 +142,13 @@ def assign_ticket(db: Session, user: Account, ticket_id: int, data: AssignTicket
     return support_detail(db, user, ticket_id, preview=True)
 
 
-def assignable_staff(db: Session, user: Account) -> list[TicketStaff]:
-    """向管理员提供可以接手工单的已启用后台账号。"""
+def assignable_staff(db: Session, user: Account, *, include_inactive: bool = False) -> list[TicketStaff]:
+    """给管理员提供接手人名单，或用于历史工单筛选的完整客服名单。"""
     require_role(user, "admin")
-    accounts = db.scalars(select(Account).where(Account.enabled.is_(True), Account.role.in_(("support", "admin")))
-                          .order_by(Account.display_name, Account.id))
+    query = select(Account).where(Account.role.in_(("support", "admin"))).order_by(Account.display_name, Account.id)
+    if not include_inactive:
+        query = query.where(Account.enabled.is_(True))
+    accounts = db.scalars(query)
     return [TicketStaff.model_validate(account) for account in accounts]
 
 
@@ -176,21 +179,65 @@ def _assignment_history(db: Session, ticket: Ticket) -> list[TicketAssignmentVie
 
 
 def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
-    """仅后台账号可读取工单队列。"""
+    """保留旧列表调用的数组响应，新页面使用服务端分页接口。"""
     require_role(user, "support")
-    pending = repository.tickets_awaiting_reopen(db)
-    follow_ups = repository.verification_follow_up_counts(db)
-    rows = repository.list_tickets(db)
-    ids = {ticket.assignee_id for ticket, *_ in rows if ticket.assignee_id is not None}
-    staff = {account.id: account for account in db.scalars(select(Account).where(Account.id.in_(ids)))}
-    return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
-                                 title=title or "包裹签收核实", issue_type=issue_type or "签收核实",
-                                 reopen_pending=ticket.id in pending, latest_event_kind=kind,
-                                 latest_event_at=occurred_at, latest_event_id=event_id,
-                                 pending_follow_up_count=follow_ups.get(ticket.id, 0)
-                                 if ticket.status not in {RESOLVED, CLOSED} else 0,
-                                 **_ticket_access(user, ticket, staff.get(ticket.assignee_id), ticket.id in pending).model_dump())
-            for ticket, kind, occurred_at, event_id, title, issue_type in rows]
+    return _queue_rows(db, user, queue.rows(queue.predicates(user)["all"], queue.C.id.desc()))
+
+
+def _queue_rows(db: Session, user: Account, query) -> list[TicketQueueRow]:
+    """沿用工单详情的操作权限，按归属隔离内部调查的摘要状态。"""
+    result = []
+    for row in db.execute(query):
+        ticket, assignee = row[0], row[1]
+        access = _ticket_access(user, ticket, assignee, row.reopen_pending)
+        fields = {column.key: row._mapping[column] for column in queue.C}
+        fields.update(access.model_dump())
+        if user.role != "admin" and not access.can_process:
+            fields["investigation"] = None
+            fields["pending_follow_up_count"] = 0
+            fields["updated_at"] = fields["latest_event_at"]
+        result.append(TicketQueueRow.model_validate(fields))
+    return result
+
+
+def ticket_queue(db: Session, user: Account, filters: TicketQueueQuery) -> TicketQueuePage:
+    """查询组合筛选后的总数和当前页，收拢删除或领取后越界的页码。"""
+    require_role(user, "support")
+    if user.role != "admin" and filters.assignee and filters.assignee.isdecimal():
+        raise HTTPException(403, "普通客服可使用本人或未分配的负责人筛选。")
+    # SQLite 默认的查询语句不启动物理事务；让总数和列表来自同一读快照。
+    db.execute(text("BEGIN"))
+    condition = queue.criteria(user, filters)
+    total = db.scalar(select(func.count()).select_from(queue.FACTS).where(condition))
+    page = min(filters.page, max(1, (total + filters.page_size - 1) // filters.page_size))
+    query = (queue.rows(condition, *queue.sort_columns(filters.sort, user))
+             .offset((page - 1) * filters.page_size).limit(filters.page_size))
+    return TicketQueuePage(items=_queue_rows(db, user, query), total=total, page=page, page_size=filters.page_size)
+
+
+def ticket_workbench(db: Session, user: Account) -> TicketWorkbench:
+    """由队列同一套条件计算角色任务卡与近期事项。"""
+    require_role(user, "support")
+    db.execute(text("BEGIN"))
+    filters = queue.predicates(user)
+    counts = {name: filters[name] for name in ("claim", "active", "follow_up", "attention", "feedback", "waiting", "resolved_today")}
+    counts["mine_active"] = and_(filters["mine"], queue.ACTIVE)
+    totals = db.execute(select(*(func.count().filter(condition).label(name) for name, condition in counts.items()))
+                        .select_from(queue.FACTS)).mappings().one()
+    sort = queue.sort_columns("task", user)
+    attention = _queue_rows(db, user, queue.rows(filters["attention"], *sort).limit(4))
+    follow_ups = _queue_rows(db, user, queue.rows(filters["follow_up"], *sort).limit(4))
+    recent = []
+    if user.role == "admin":
+        assignments = (select(TicketAssignment, Account.display_name, TicketForm.title)
+                       .join(Account, Account.id == TicketAssignment.assignee_id)
+                       .outerjoin(TicketForm, TicketForm.ticket_id == TicketAssignment.ticket_id)
+                       .where(TicketAssignment.action.in_(("assign", "transfer")))
+                       .order_by(TicketAssignment.id.desc()).limit(4))
+        recent = [RecentTicketAssignment(ticket_id=row.ticket_id, title=title or "包裹签收核实", assignee=name,
+                                         action=row.action, occurred_at=row.occurred_at)
+                  for row, name, title in db.execute(assignments)]
+    return TicketWorkbench(counts=dict(totals), attention=attention, follow_ups=follow_ups, recent_assignments=recent)
 
 
 def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | None = None) -> BuyerTicket:

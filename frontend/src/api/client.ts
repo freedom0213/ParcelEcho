@@ -62,6 +62,33 @@ export interface SupportTicketSummary extends Ticket, TicketAccess {
   latest_event_id: number | null
   pending_follow_up_count: number
 }
+export interface TicketQueueRow extends SupportTicketSummary {
+  tracking_number: string | null
+  source: 'buyer' | 'assistant' | 'legacy'
+  investigation: 'none' | 'recorded' | 'failed' | null
+  created_at: string | null
+  updated_at: string | null
+  latest_reply_at: string | null
+}
+export interface TicketQueuePage {
+  items: TicketQueueRow[]
+  total: number
+  page: number
+  page_size: number
+}
+export interface TicketWorkbench {
+  counts: Record<'claim' | 'active' | 'follow_up' | 'attention' | 'feedback' | 'waiting'
+    | 'resolved_today' | 'mine_active', number>
+  attention: TicketQueueRow[]
+  follow_ups: TicketQueueRow[]
+  recent_assignments: {
+    ticket_id: number
+    title: string
+    assignee: string
+    action: 'assign' | 'transfer'
+    occurred_at: string
+  }[]
+}
 export interface TicketEvent {
   id: number; kind: string; text: string; occurred_at: string
   outcome?: string | null; source_report_id?: number | null

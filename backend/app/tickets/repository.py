@@ -6,36 +6,6 @@ from app.orders.models import Order
 from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 
 
-def list_tickets(db: Session):
-    """批量读取工单标题及每张工单最近一条公开进展。"""
-    latest = (select(TicketEvent.id).where(TicketEvent.ticket_id == Ticket.id,
-                                           TicketEvent.kind.in_(PUBLIC_TICKET_EVENT_KINDS))
-              .order_by(TicketEvent.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
-    query = (select(Ticket, TicketEvent.kind, TicketEvent.occurred_at, TicketEvent.id, TicketForm.title, TicketForm.issue_type)
-             .outerjoin(TicketEvent, TicketEvent.id == latest)
-             .outerjoin(TicketForm, TicketForm.ticket_id == Ticket.id).order_by(Ticket.id.desc()))
-    return db.execute(query).all()
-
-
-def tickets_awaiting_reopen(db: Session) -> set[int]:
-    decisions = select(TicketEvent.ticket_id, TicketEvent.kind).where(
-        TicketEvent.kind.in_(("reopen_requested", "reopened", "reopen_rejected")),
-    ).order_by(TicketEvent.id)
-    latest = {ticket_id: kind for ticket_id, kind in db.execute(decisions)}
-    return {ticket_id for ticket_id, kind in latest.items() if kind == "reopen_requested"}
-
-
-def verification_follow_up_counts(db: Session) -> dict[int, int]:
-    """批量统计工单未完成的内部跟进事项。"""
-    query = select(TicketEvent).where(TicketEvent.kind == "verification_note",
-                                      (TicketEvent.outcome.is_(None) | (TicketEvent.outcome == "follow_up_pending")))
-    counts: dict[int, int] = {}
-    for note in db.scalars(query):
-        if note.follow_up_pending:
-            counts[note.ticket_id] = counts.get(note.ticket_id, 0) + 1
-    return counts
-
-
 def order_tickets(db: Session, number: str) -> list[Ticket]:
     """按订单读取已有工单。调用方先校验订单归属。"""
     return list(db.scalars(select(Ticket).where(Ticket.order_number == number).order_by(Ticket.id.desc())))
