@@ -701,16 +701,38 @@ def test_internal_verification_notes_are_private_and_reused_in_drafts(clients, m
     assert all(event["kind"] != "verification_note" for event in view["events"])
 
     completion = endpoint + f"/{entry['id']}/complete"
-    assert buyer.post(completion).status_code == 403
+    result = {"text": "驿站复核后确认，包裹仍在柜台，可正常领取。"}
+    assert buyer.post(completion, json=result).status_code == 403
+    assert support.post(completion, json={"text": " "}).status_code == 422
     before_completion = support.get(support_path).json()
-    completed = support.post(completion).json()
+    completed = support.post(completion, json=result).json()
     assert completed["pending_follow_up_ids"] == []
     assert completed["status"] == before_completion["status"]
     assert completed["evidence_version"] != before_completion["evidence_version"]
-    assert support.post(completion).json() == completed
+    saved_result = completed["events"][-1]
+    assert saved_result["kind"] == "verification_follow_up_result"
+    assert saved_result["source_report_id"] == entry["id"] and saved_result["text"] == result["text"]
+    assert next(event for event in completed["events"] if event["id"] == entry["id"])["text"] == entry["text"]
+    assert support.post(completion, json=result).json() == completed
+    assert support.post(completion, json={"text": "不同的结果"}).status_code == 409
     assert buyer.get(buyer_path).json() == view
+    assert buyer.post(buyer_path + "/read", json={"event_id": saved_result["id"]}).status_code == 404
     queue_after = support.get("/api/support/tickets").json()
-    assert next(row for row in queue_after if row["id"] == ticket_id)["pending_follow_up_count"] == 0
+    row = next(row for row in queue_after if row["id"] == ticket_id)
+    assert row["pending_follow_up_count"] == 0 and row["latest_event_id"] != saved_result["id"]
+
+    def invoke_after_follow_up(messages):
+        """确认 AI 同时收到原记录和实际跟进结果。"""
+        payload = json.loads(messages[1][1])
+        assert payload["客服内部核实记录"] == [{
+            "记录": entry["text"], "时间": entry["occurred_at"], "跟进状态": "已跟进",
+            "跟进结果": result["text"], "跟进时间": saved_result["occurred_at"],
+        }]
+        return SimpleNamespace(text='{"review":"驿站已复核。","draft":"驿站反馈包裹仍在柜台，可到站领取。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke_after_follow_up))
+    new_draft = support.post(support_path + "/assistant", json={"message": "同步进展", "reply_action": "progress"})
+    assert new_draft.is_success and "柜台" in new_draft.json()["draft"]
 
 
 def test_verification_follow_up_tracks_each_note_and_reads_legacy_records(clients):
@@ -731,11 +753,12 @@ def test_verification_follow_up_tracks_each_note_and_reads_legacy_records(client
     second = support.post(endpoint, json={**note, "source": "仓库", "follow_up": "核对出库单"}).json()["events"][-1]["id"]
     plain = support.post(endpoint, json={**note, "follow_up": "", "findings": "邮件原文如下：\n待跟进 · 交接。"}).json()
     assert plain["pending_follow_up_ids"] == [legacy, second]
-    assert support.post(endpoint + f"/{plain['events'][-1]['id']}/complete").status_code == 409
-    finished = support.post(endpoint + f"/{legacy}/complete").json()
+    result = {"text": "承运方已提供交接单。"}
+    assert support.post(endpoint + f"/{plain['events'][-1]['id']}/complete", json=result).status_code == 409
+    finished = support.post(endpoint + f"/{legacy}/complete", json=result).json()
     assert finished["pending_follow_up_ids"] == [second]
     assert support.post(path + "/messages", json={"action": "close", "text": "结束当前工单。"}).is_success
-    assert support.post(endpoint + f"/{second}/complete").status_code == 409
+    assert support.post(endpoint + f"/{second}/complete", json=result).status_code == 409
     row = next(row for row in support.get("/api/support/tickets").json() if row["id"] == ticket_id)
     assert row["pending_follow_up_count"] == 0
 

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.assistant.repository import owned_handoff
@@ -247,18 +247,27 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
     return support_detail(db, user, ticket_id)
 
 
-def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, note_id: int) -> SupportTicket:
-    """完成一条内部跟进事项；重复提交返回当前工单。"""
+def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, note_id: int,
+                                    result: str) -> SupportTicket:
+    """保存带时间的跟进结果并完成待办；相同请求可以安全重试。"""
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
     note = db.get(TicketEvent, note_id)
     if not note or note.ticket_id != ticket_id or note.kind != "verification_note":
         raise HTTPException(404, "找不到对应的内部核实记录")
-    if note.outcome != "follow_up_completed":
+    if note.outcome == "follow_up_completed":
+        saved = db.scalar(select(TicketEvent).where(TicketEvent.ticket_id == ticket_id,
+                                                     TicketEvent.kind == "verification_follow_up_result",
+                                                     TicketEvent.source_report_id == note_id))
+        if saved is None or saved.text != result:
+            raise HTTPException(409, "该事项已标记为已跟进，请刷新工单查看最新记录")
+    else:
         if ticket.status in {RESOLVED, CLOSED} or not note.follow_up_pending:
             raise HTTPException(409, "这条记录当前没有可完成的跟进事项")
         note.outcome = "follow_up_completed"
+        # 结果独立保存并关联原记录，保留原核实内容和两个时间点。
+        _append(db, ticket, "verification_follow_up_result", result, report_id=note.id)
     db.commit()
     return support_detail(db, user, ticket_id)
 

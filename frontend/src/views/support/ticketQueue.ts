@@ -36,7 +36,7 @@ export function compareTickets(left: SupportTicketSummary, right: SupportTicketS
 export const updatedTicket = ref<SupportTicket>()
 
 export function isPublicTicketEvent(event: TicketEvent) {
-  return event.kind !== 'station_report' && event.kind !== 'verification_note'
+  return !['station_report', 'verification_note', 'verification_follow_up_result'].includes(event.kind)
 }
 
 export function useTicketQueue() {

@@ -15,6 +15,7 @@ const draft = ref('')
 const showVerification = ref(false)
 const verificationSources = ['驿站', '快递公司／承运方', '商家／仓库']
 const verification = ref({ source: '', otherSource: '', findings: '', follow_up: '' })
+const followUpEditor = ref<{ noteId: number; text: string }>()
 const verificationSource = computed(() => verification.value.source === 'other'
   ? verification.value.otherSource.trim()
   : verification.value.source)
@@ -87,7 +88,16 @@ const readyReports = computed(() => reports.value.filter(report =>
   !ticket.value?.events.some(e => e.source_report_id === report.id),
 ))
 const published = computed(() => ticket.value?.events.filter(isPublicTicketEvent) ?? [])
-const verificationNotes = computed(() => ticket.value?.events.filter(event => event.kind === 'verification_note') ?? [])
+const verificationNotes = computed(() => {
+  const events = ticket.value?.events ?? []
+  const results = new Map<number, TicketEvent>()
+  for (const event of events) {
+    if (event.kind === 'verification_follow_up_result' && event.source_report_id != null) {
+      results.set(event.source_report_id, event)
+    }
+  }
+  return events.filter(event => event.kind === 'verification_note').map(note => ({ note, result: results.get(note.id) }))
+})
 const latestBuyerUpdate = computed(() => {
   const messages = published.value.filter(event => event.kind === 'buyer_message' || event.kind === 'reopen_requested')
   const latest = messages.at(-1)
@@ -217,10 +227,9 @@ function insertGenerated() {
     replyInput.value?.focus()
   }
 }
-async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up', noteId?: number) {
+async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up') {
   if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
-  if (action === 'complete-follow-up' && (noteId === undefined || !ticket.value?.pending_follow_up_ids.includes(noteId))) return
   pending.value = true
   error.value = ''
   const hadReadyReports = readyReports.value.length > 0
@@ -245,7 +254,12 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       verification.value = { source: '', otherSource: '', findings: '', follow_up: '' }
       showVerification.value = false
     } else if (action === 'complete-follow-up') {
-      ticket.value = await api<SupportTicket>(path + '/verification-notes/' + noteId + '/complete', {})
+      const editor = followUpEditor.value
+      if (!editor || !editor.text.trim() || !ticket.value?.pending_follow_up_ids.includes(editor.noteId)) return
+      ticket.value = await api<SupportTicket>(path + '/verification-notes/' + editor.noteId + '/complete', {
+        text: editor.text.trim(),
+      })
+      followUpEditor.value = undefined
     } else {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
     }
@@ -431,11 +445,28 @@ onMounted(() => request())
         </form>
         <p v-if="!verificationNotes.length && !showVerification" class="muted">暂无内部核实记录。</p>
         <ul v-if="verificationNotes.length" class="ticket-timeline" aria-live="polite">
-          <li v-for="note in verificationNotes" :key="note.id">
+          <li v-for="{ note, result } in verificationNotes" :key="note.id">
             <small>{{ ticketTime(note.occurred_at) }}</small><p class="ticket-reply">{{ note.text }}</p>
             <small v-if="note.outcome === 'follow_up_completed'">已跟进</small>
-            <Button v-else-if="ticket.pending_follow_up_ids.includes(note.id)" type="button" variant="outline" size="xs"
-              :disabled="pending" @click="request('complete-follow-up', note.id)">标记已跟进</Button>
+            <div v-if="result">
+              <small>跟进结果 · {{ ticketTime(result.occurred_at) }}</small>
+              <p class="ticket-reply">{{ result.text }}</p>
+            </div>
+            <form v-else-if="followUpEditor && followUpEditor.noteId === note.id" class="resource-fields"
+              @submit.prevent="request('complete-follow-up')">
+              <label>跟进结果
+                <textarea v-model="followUpEditor.text" rows="3" maxlength="1500" required :disabled="pending"
+                  placeholder="例如，承运方查到交接记录，包裹已转到另一驿站。" />
+              </label>
+              <div class="evidence-heading">
+                <Button type="submit" size="xs" :disabled="pending || !followUpEditor.text.trim()">保存结果并完成</Button>
+                <Button type="button" variant="outline" size="xs" :disabled="pending"
+                  @click="followUpEditor = undefined">取消</Button>
+              </div>
+            </form>
+            <Button v-else-if="!followUpEditor && ticket.pending_follow_up_ids.includes(note.id)"
+              type="button" variant="outline" size="xs" :disabled="pending"
+              @click="followUpEditor = { noteId: note.id, text: '' }">标记已跟进</Button>
           </li>
         </ul>
       </section>

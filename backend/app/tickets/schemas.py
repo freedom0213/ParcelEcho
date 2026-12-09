@@ -119,6 +119,10 @@ class VerificationNote(BaseModel):
     follow_up: str = Field(default="", max_length=500)
 
 
+class VerificationFollowUpResult(TicketMessage):
+    """客服实际跟进后记录的内部结果。"""
+
+
 class ReopenDecision(TicketMessage):
     approve: bool
 

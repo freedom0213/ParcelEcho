@@ -4,7 +4,7 @@ from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
 from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
                       PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
-                      TicketMessage, TicketNotification, TicketReadMark, VerificationNote)
+                      TicketMessage, TicketNotification, TicketReadMark, VerificationFollowUpResult, VerificationNote)
 
 router = APIRouter(prefix="/api", tags=["人工核实"])
 
@@ -99,9 +99,10 @@ def add_verification_note(ticket_id: int, data: VerificationNote, user: SupportA
 
 
 @router.post("/support/tickets/{ticket_id}/verification-notes/{note_id}/complete", response_model=SupportTicket)
-def complete_verification_follow_up(ticket_id: int, note_id: int, user: SupportAccount, db: Database):
-    """完成指定内部核实记录的待跟进事项。"""
-    return service.complete_verification_follow_up(db, user, ticket_id, note_id)
+def complete_verification_follow_up(ticket_id: int, note_id: int, data: VerificationFollowUpResult,
+                                    user: SupportAccount, db: Database):
+    """保存指定核实记录的内部跟进结果并完成待办。"""
+    return service.complete_verification_follow_up(db, user, ticket_id, note_id, data.text)
 
 
 @router.post("/support/tickets/{ticket_id}/reopen", response_model=SupportTicket)
