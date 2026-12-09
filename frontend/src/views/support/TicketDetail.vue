@@ -217,9 +217,10 @@ function insertGenerated() {
     replyInput.value?.focus()
   }
 }
-async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification') {
+async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up', noteId?: number) {
   if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
+  if (action === 'complete-follow-up' && (noteId === undefined || !ticket.value?.pending_follow_up_ids.includes(noteId))) return
   pending.value = true
   error.value = ''
   const hadReadyReports = readyReports.value.length > 0
@@ -243,6 +244,8 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       })
       verification.value = { source: '', otherSource: '', findings: '', follow_up: '' }
       showVerification.value = false
+    } else if (action === 'complete-follow-up') {
+      ticket.value = await api<SupportTicket>(path + '/verification-notes/' + noteId + '/complete', {})
     } else {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
     }
@@ -430,6 +433,9 @@ onMounted(() => request())
         <ul v-if="verificationNotes.length" class="ticket-timeline" aria-live="polite">
           <li v-for="note in verificationNotes" :key="note.id">
             <small>{{ ticketTime(note.occurred_at) }}</small><p class="ticket-reply">{{ note.text }}</p>
+            <small v-if="note.outcome === 'follow_up_completed'">已跟进</small>
+            <Button v-else-if="ticket.pending_follow_up_ids.includes(note.id)" type="button" variant="outline" size="xs"
+              :disabled="pending" @click="request('complete-follow-up', note.id)">标记已跟进</Button>
           </li>
         </ul>
       </section>

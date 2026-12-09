@@ -12,13 +12,13 @@ const query = computed(() => typeof route.query.q === 'string' ? route.query.q :
 const status = computed(() => typeof route.query.status === 'string' ? route.query.status : '')
 const search = ref(query.value)
 const filters = computed(() => Array.from(new Set([
-  '待处理', ...ticketStatuses.map(item => item.label), ...tickets.value.map(ticket => ticket.status),
+  '待处理', '待跟进', ...ticketStatuses.map(item => item.label), ...tickets.value.map(ticket => ticket.status),
 ])))
 const matching = computed(() => {
   const needle = query.value.trim().toLowerCase().replace(/^#/, '')
   return tickets.value.filter(ticket => {
-    const matchesStatus = status.value === '待处理'
-      ? needsSupport(ticket)
+    const matchesStatus = status.value === '待处理' ? needsSupport(ticket)
+      : status.value === '待跟进' ? ticket.pending_follow_up_count > 0
       : !status.value || ticket.status === status.value
     return matchesStatus && (!needle || String(ticket.id).includes(needle) || ticket.order_number.toLowerCase().includes(needle))
   }).sort(compareTickets)
@@ -49,7 +49,7 @@ onBeforeRouteLeave(() => {
     </header>
     <section class="support-card support-queue" aria-label="工单列表">
       <div class="support-table-tools">
-        <div class="support-filters" role="group" aria-label="按状态筛选">
+        <div class="support-filters" role="group" aria-label="筛选工单">
           <Button v-for="filter in ['', ...filters]" :key="filter" size="sm"
             :variant="status === filter ? 'default' : 'outline'" :aria-pressed="status === filter"
             @click="updateFilters(filter, query)">{{ filter || '全部' }}</Button>

@@ -24,6 +24,17 @@ def tickets_awaiting_reopen(db: Session) -> set[int]:
     return {ticket_id for ticket_id, kind in latest.items() if kind == "reopen_requested"}
 
 
+def verification_follow_up_counts(db: Session) -> dict[int, int]:
+    """批量统计工单未完成的内部跟进事项。"""
+    query = select(TicketEvent).where(TicketEvent.kind == "verification_note",
+                                      (TicketEvent.outcome.is_(None) | (TicketEvent.outcome == "follow_up_pending")))
+    counts: dict[int, int] = {}
+    for note in db.scalars(query):
+        if note.follow_up_pending:
+            counts[note.ticket_id] = counts.get(note.ticket_id, 0) + 1
+    return counts
+
+
 def order_tickets(db: Session, number: str) -> list[Ticket]:
     """按订单读取已有工单。调用方先校验订单归属。"""
     return list(db.scalars(select(Ticket).where(Ticket.order_number == number).order_by(Ticket.id.desc())))

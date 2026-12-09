@@ -63,6 +63,7 @@ export function useTicketQueue() {
     const latest = ticket.events.filter(isPublicTicketEvent).at(-1)
     tickets.value = tickets.value.map(row => row.id === ticket.id ? {
       ...row, status: ticket.status, reopen_pending: ticket.reopen_pending,
+      pending_follow_up_count: ticket.pending_follow_up_ids.length,
       latest_event_kind: latest?.kind ?? null, latest_event_at: latest?.occurred_at ?? null,
       latest_event_id: latest?.id ?? null,
     } : row)

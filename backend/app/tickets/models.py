@@ -27,7 +27,7 @@ class TicketCase(Base):
 
 
 class TicketEvent(Base):
-    """记录进度、私有驿站报告和公开回复。"""
+    """记录公开工单进度及内部核实材料。"""
 
     __tablename__ = "ticket_events"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -37,6 +37,14 @@ class TicketEvent(Base):
     occurred_at: Mapped[str]
     outcome: Mapped[str | None]
     source_report_id: Mapped[int | None] = mapped_column(ForeignKey("ticket_events.id"), unique=True)
+
+    @property
+    def follow_up_pending(self) -> bool:
+        """判断核实记录是否还有待办，并兼容早期按正文保存的记录。"""
+        return self.kind == "verification_note" and (
+            self.outcome == "follow_up_pending"
+            or (self.outcome is None and "\n待跟进 · " in self.text)
+        )
 
 
 class TicketForm(Base):

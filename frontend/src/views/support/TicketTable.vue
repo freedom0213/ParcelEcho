@@ -27,7 +27,11 @@ const route = useRoute()
         <TableRow v-for="ticket in tickets" :key="ticket.id">
           <TableCell is-header scope="row">#{{ ticket.id }}</TableCell>
           <TableCell>{{ ticket.order_number }}</TableCell>
-          <TableCell><span class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
+          <TableCell>
+            <span class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
+            <small v-if="ticket.pending_follow_up_count" class="ticket-queue-progress">
+              {{ ticket.pending_follow_up_count }} 条待跟进
+            </small>
           </TableCell>
           <TableCell>
             <strong v-if="ticket.reopen_pending" class="ticket-queue-progress">待审核重开</strong>

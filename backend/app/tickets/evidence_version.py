@@ -14,7 +14,7 @@ from .models import Ticket, TicketEvent
 
 
 def evidence_version(db: Session, ticket: Ticket, events: list[TicketEvent]) -> str:
-    """对工单当前状态、最新进展、运单扫描和签收凭证生成稳定摘要。"""
+    """对工单进展、核实事项状态、物流扫描和签收凭证生成稳定摘要。"""
     order = db.get(Order, ticket.order_number)
     scans = list_events(db, ticket.order_number)
     evidence = SignatureEvidence
@@ -28,6 +28,10 @@ def evidence_version(db: Session, ticket: Ticket, events: list[TicketEvent]) -> 
         [(scan.sequence, scan.occurred_at, scan.status, scan.location, scan.source, scan.description) for scan in scans],
         [tuple(row) for row in documents],
     )
+    completed = [event.id for event in events if event.kind == "verification_note" and event.outcome == "follow_up_completed"]
+    # 没有完成记录的工单保持既有证据版本，避免升级时让无关草稿过期。
+    if completed:
+        snapshot += (completed,)
     return sha256(json.dumps(snapshot, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 

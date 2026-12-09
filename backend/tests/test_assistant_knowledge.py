@@ -672,7 +672,9 @@ def test_internal_verification_notes_are_private_and_reused_in_drafts(clients, m
     assert updated["status"] == "核实中" and updated["evidence_version"] != current["evidence_version"]
     assert support.post(endpoint, json=note).json() == updated
     assert support.get(support_path).json() == updated
-    assert support.get("/api/support/tickets").json() == queue_before
+    assert support.get("/api/support/tickets").json() == [
+        {**row, "pending_follow_up_count": int(row["id"] == ticket_id)} for row in queue_before
+    ]
     assert {path: buyer.get(path).json() for path in visible_before} == visible_before
     assert buyer.post(buyer_path + "/read", json={"event_id": entry["id"]}).status_code == 404
     stale = support.post(support_path + "/messages", json={
@@ -697,6 +699,45 @@ def test_internal_verification_notes_are_private_and_reused_in_drafts(clients, m
     view = buyer.get(buyer_path).json()
     assert view["latest_reply"] == public_reply
     assert all(event["kind"] != "verification_note" for event in view["events"])
+
+    completion = endpoint + f"/{entry['id']}/complete"
+    assert buyer.post(completion).status_code == 403
+    before_completion = support.get(support_path).json()
+    completed = support.post(completion).json()
+    assert completed["pending_follow_up_ids"] == []
+    assert completed["status"] == before_completion["status"]
+    assert completed["evidence_version"] != before_completion["evidence_version"]
+    assert support.post(completion).json() == completed
+    assert buyer.get(buyer_path).json() == view
+    queue_after = support.get("/api/support/tickets").json()
+    assert next(row for row in queue_after if row["id"] == ticket_id)["pending_follow_up_count"] == 0
+
+
+def test_verification_follow_up_tracks_each_note_and_reads_legacy_records(clients):
+    """逐条完成跟进，并确保旧待办、普通记录和已关闭工单分别处理。"""
+    app, support, buyer = clients
+    ticket_id = buyer.post("/api/buyer/tickets", json={
+        "order_number": "PE-1002", "title": "核对承运交接", "issue_type": "物流异常", "text": "包裹未更新。",
+    }).json()["id"]
+    path = f"/api/support/tickets/{ticket_id}"
+    assert support.post(path + "/start").is_success
+    endpoint = path + "/verification-notes"
+    note = {"source": "驿站", "findings": "驿站反馈无入库。", "follow_up": "联系承运方"}
+    legacy = support.post(endpoint, json=note).json()["events"][-1]["id"]
+    with app.state.sessions() as db:
+        entry = db.get(TicketEvent, legacy)
+        entry.outcome = None
+        db.commit()
+    second = support.post(endpoint, json={**note, "source": "仓库", "follow_up": "核对出库单"}).json()["events"][-1]["id"]
+    plain = support.post(endpoint, json={**note, "follow_up": "", "findings": "邮件原文如下：\n待跟进 · 交接。"}).json()
+    assert plain["pending_follow_up_ids"] == [legacy, second]
+    assert support.post(endpoint + f"/{plain['events'][-1]['id']}/complete").status_code == 409
+    finished = support.post(endpoint + f"/{legacy}/complete").json()
+    assert finished["pending_follow_up_ids"] == [second]
+    assert support.post(path + "/messages", json={"action": "close", "text": "结束当前工单。"}).is_success
+    assert support.post(endpoint + f"/{second}/complete").status_code == 409
+    row = next(row for row in support.get("/api/support/tickets").json() if row["id"] == ticket_id)
+    assert row["pending_follow_up_count"] == 0
 
 
 class FakeBuyerModel(BaseChatModel):

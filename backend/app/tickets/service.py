@@ -79,9 +79,12 @@ def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
     """仅后台账号可读取工单队列。"""
     require_role(user, "support")
     pending = repository.tickets_awaiting_reopen(db)
+    follow_ups = repository.verification_follow_up_counts(db)
     return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
                                  reopen_pending=ticket.id in pending, latest_event_kind=kind,
-                                 latest_event_at=occurred_at, latest_event_id=event_id)
+                                 latest_event_at=occurred_at, latest_event_id=event_id,
+                                 pending_follow_up_count=follow_ups.get(ticket.id, 0)
+                                 if ticket.status not in {RESOLVED, CLOSED} else 0)
             for ticket, kind, occurred_at, event_id in repository.list_tickets(db)]
 
 
@@ -235,8 +238,27 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
         message += f"\n待跟进 · {data.follow_up}"
     events = repository.ticket_events(db, ticket.id)
     # 连续重复提交同一条内容时沿用上一条记录，避免重复保存和失效草稿。
-    if not events or events[-1].kind != "verification_note" or events[-1].text != message:
-        _append(db, ticket, "verification_note", message)
+    outcome = "follow_up_pending" if data.follow_up else "no_follow_up"
+    previous = events[-1] if events else None
+    if (not previous or previous.kind != "verification_note" or previous.text != message
+            or previous.follow_up_pending != bool(data.follow_up)):
+        _append(db, ticket, "verification_note", message, outcome=outcome)
+    db.commit()
+    return support_detail(db, user, ticket_id)
+
+
+def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, note_id: int) -> SupportTicket:
+    """完成一条内部跟进事项；重复提交返回当前工单。"""
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    note = db.get(TicketEvent, note_id)
+    if not note or note.ticket_id != ticket_id or note.kind != "verification_note":
+        raise HTTPException(404, "找不到对应的内部核实记录")
+    if note.outcome != "follow_up_completed":
+        if ticket.status in {RESOLVED, CLOSED} or not note.follow_up_pending:
+            raise HTTPException(409, "这条记录当前没有可完成的跟进事项")
+        note.outcome = "follow_up_completed"
     db.commit()
     return support_detail(db, user, ticket_id)
 
@@ -302,6 +324,8 @@ def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
                          issue_type=form.issue_type if form else "签收核实", reopen_pending=_reopen_pending(events),
                          evidence=handoff.evidence if handoff else None,
                          evidence_version=evidence_version(db, ticket, events),
+                         pending_follow_up_ids=[e.id for e in events if e.follow_up_pending]
+                         if ticket.status not in {RESOLVED, CLOSED} else [],
                          events=[TicketEventView.model_validate(e) for e in events])
 
 

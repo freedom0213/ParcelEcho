@@ -61,6 +61,7 @@ class SupportTicket(BuyerTicket):
     issue_type: str
     reopen_pending: bool
     evidence_version: EvidenceVersion
+    pending_follow_up_ids: list[int]
 
 
 class PublishFeedback(BaseModel):
@@ -90,10 +91,13 @@ class CreateTicket(TicketDraft):
 
 
 class SupportTicketSummary(TicketSummary):
+    """客服队列所需的公开进展和内部跟进数量。"""
+
     reopen_pending: bool
     latest_event_kind: str | None
     latest_event_at: str | None
     latest_event_id: int | None
+    pending_follow_up_count: int
 
 
 SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']

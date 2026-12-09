@@ -34,6 +34,7 @@ export interface SupportTicketSummary extends Ticket {
   latest_event_kind: string | null
   latest_event_at: string | null
   latest_event_id: number | null
+  pending_follow_up_count: number
 }
 export interface TicketEvent {
   id: number; kind: string; text: string; occurred_at: string
@@ -63,6 +64,7 @@ export interface SupportTicket extends BuyerTicket {
   issue_type: string
   reopen_pending: boolean
   evidence_version: string
+  pending_follow_up_ids: number[]
   investigation_id: string | null
   question: string | null
   evidence: {

@@ -98,6 +98,12 @@ def add_verification_note(ticket_id: int, data: VerificationNote, user: SupportA
     return service.add_verification_note(db, user, ticket_id, data)
 
 
+@router.post("/support/tickets/{ticket_id}/verification-notes/{note_id}/complete", response_model=SupportTicket)
+def complete_verification_follow_up(ticket_id: int, note_id: int, user: SupportAccount, db: Database):
+    """完成指定内部核实记录的待跟进事项。"""
+    return service.complete_verification_follow_up(db, user, ticket_id, note_id)
+
+
 @router.post("/support/tickets/{ticket_id}/reopen", response_model=SupportTicket)
 def decide_reopen(ticket_id: int, data: ReopenDecision, user: CurrentAccount, db: Database):
     return service.decide_reopen(db, user, ticket_id, data)
