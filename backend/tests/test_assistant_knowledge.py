@@ -57,12 +57,14 @@ def publish_style(client, scene, style):
 
 
 def add_ticket(app):
+    """准备已进入核实且由测试管理员负责的两张工单。"""
     with app.state.sessions() as db:
         buyer = db.scalars(select(Account).where(Account.username == "buyer01")).one()
+        staff = db.scalars(select(Account).where(Account.username == "test-admin")).one()
         db.add(InvestigationRun(number=LEGACY_RUN, order_number="PE-1001", status="完成",
                                 started_at="2026-01-01T00:00:00+00:00", elapsed_ms=15, steps=[]))
-        ticket = Ticket(order_number="PE-1001", status="核实中")
-        other_ticket = Ticket(order_number="PE-1002", status="核实中")
+        ticket = Ticket(order_number="PE-1001", status="核实中", assignee_id=staff.id)
+        other_ticket = Ticket(order_number="PE-1002", status="核实中", assignee_id=staff.id)
         db.add_all([ticket, other_ticket])
         db.flush()
         db.add(InvestigationHandoff(
@@ -168,6 +170,7 @@ def test_buyer_followup_moves_ticket_to_support_and_informs_editable_draft(clien
     def queue_row():
         return next(row for row in support.get("/api/support/tickets").json() if row["id"] == created["id"])
 
+    assert support.post(detail + "/claim").is_success
     assert support.post(detail + "/start").status_code == 200
     assert queue_row()["latest_event_kind"] == "started"
     assert support.post(detail + "/messages", json={"action": "reply", "text": "请补充破损位置。"}).status_code == 200
@@ -208,6 +211,7 @@ def test_support_evidence_review_uses_live_ticket_order_and_keeps_reports_privat
         })
         assert response.status_code == 201
         ticket_id = response.json()["id"]
+        assert support.post(f"/api/support/tickets/{ticket_id}/claim").is_success
         return ticket_id, f"/api/support/tickets/{ticket_id}"
 
     with app.state.sessions() as db:
@@ -282,6 +286,7 @@ def test_tracking_review_distinguishes_exception_from_scan_gap_and_publishes_pro
         assert response.status_code == 201
         ticket_id = response.json()["id"]
         staff = f"/api/support/tickets/{ticket_id}"
+        assert support.post(staff + "/claim").is_success
         response = support.get(staff + "/evidence")
         assert response.status_code == 200
         return ticket_id, staff, response.json()
@@ -334,6 +339,7 @@ def test_damage_review_updates_after_buyer_supplies_details(clients, monkeypatch
     ticket_id = created.json()["id"]
     staff, public = f"/api/support/tickets/{ticket_id}", f"/api/buyer/tickets/{ticket_id}"
     assert buyer.get(staff + "/evidence").status_code == 403
+    assert support.post(staff + "/claim").is_success
     assert support.post(staff + "/start").status_code == 200
 
     before = buyer.get(public).json()
@@ -397,6 +403,7 @@ def test_changed_evidence_blocks_publication_until_reviewed(clients, monkeypatch
         })
         assert created.status_code == 201
         ticket_id = created.json()["id"]
+        assert support.post(f"/api/support/tickets/{ticket_id}/claim").is_success
         assert support.post(f"/api/support/tickets/{ticket_id}/start").status_code == 200
         request = {"reply_action": "progress"}
         endpoint = "messages"
@@ -495,7 +502,9 @@ def test_support_agent_routes_read_only_signature_investigation(clients, monkeyp
             "order_number": order, "title": "核对签收", "issue_type": kind, "text": "显示已签收但没收到。",
         })
         assert response.status_code == 201
-        return response.json()["id"]
+        ticket_id = response.json()["id"]
+        assert support.post(f"/api/support/tickets/{ticket_id}/claim").is_success
+        return ticket_id
 
     def investigate(ticket_id, question=""):
         """验证调查有真实追踪记录，且买家端公开状态和消息保持一致。"""
@@ -550,7 +559,9 @@ def test_saved_signature_investigation_can_supply_current_facts_to_draft(clients
             "order_number": "PE-1002", "title": "签收调查", "issue_type": "签收核实", "text": "显示签收却没有收到。",
         })
         assert response.status_code == 201
-        return response.json()["id"]
+        ticket_id = response.json()["id"]
+        assert support.post(f"/api/support/tickets/{ticket_id}/claim").is_success
+        return ticket_id
 
     ticket_id, other_id = create_ticket(), create_ticket()
     staff = f"/api/support/tickets/{ticket_id}/assistant"
@@ -656,6 +667,7 @@ def test_internal_verification_notes_are_private_and_reused_in_drafts(clients, m
     note = {"source": "驿站值班人员", "findings": "驿站反馈包裹在指定货架。", "follow_up": "明天复核取件登记。"}
     assert buyer.post(endpoint, json=note).status_code == 403
     assert support.post(endpoint, json=note).status_code == 409
+    assert support.post(support_path + "/claim").is_success
     assert support.post(support_path + "/start").status_code == 200
     current = support.get(support_path).json()
     visible_before = {
@@ -743,6 +755,7 @@ def test_verification_follow_up_tracks_each_note_and_reads_legacy_records(client
         "order_number": "PE-1002", "title": "核对承运交接", "issue_type": "物流异常", "text": "包裹未更新。",
     }).json()["id"]
     path = f"/api/support/tickets/{ticket_id}"
+    assert support.post(path + "/claim").is_success
     assert support.post(path + "/start").is_success
     endpoint = path + "/verification-notes"
     note = {"source": "驿站", "findings": "驿站反馈无入库。", "follow_up": "联系承运方"}

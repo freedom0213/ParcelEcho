@@ -251,6 +251,7 @@ def test_handoff_lifecycle(tmp_path, monkeypatch):
         assert support.get(detail).json()["question"] == question
         related = detail + "/source-investigation"
         assert buyer.get(related).status_code == 403
+        assert support.post(detail + "/claim").is_success
         record = support.get(related).json()
         assert record["number"] == checked["investigation_id"]
         assert record["steps"] and all(set(step) == {"tool", "status"} for step in record["steps"])

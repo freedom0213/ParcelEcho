@@ -13,12 +13,13 @@ const query = computed(() => typeof route.query.q === 'string' ? route.query.q :
 const status = computed(() => typeof route.query.status === 'string' ? route.query.status : '')
 const search = ref(query.value)
 const filters = computed(() => Array.from(new Set([
-  '待处理', '待跟进', ...ticketStatuses.map(item => item.label), ...tickets.value.map(ticket => ticket.status),
+  '待领取', '待处理', '待跟进', ...ticketStatuses.map(item => item.label), ...tickets.value.map(ticket => ticket.status),
 ])))
 const matching = computed(() => {
   const needle = query.value.trim().toLowerCase().replace(/^#/, '')
   return tickets.value.filter(ticket => {
-    const matchesStatus = status.value === '待处理' ? needsSupport(ticket)
+    const matchesStatus = status.value === '待领取' ? ticket.can_claim
+      : status.value === '待处理' ? needsSupport(ticket)
       : status.value === '待跟进' ? ticket.pending_follow_up_count > 0
       : !status.value || ticket.status === status.value
     return matchesStatus && (!needle || String(ticket.id).includes(needle)

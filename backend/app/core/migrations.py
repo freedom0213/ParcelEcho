@@ -11,7 +11,7 @@ from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.logistics.models import ShippingNotificationRead
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
-from app.tickets.models import TicketForm, TicketRead
+from app.tickets.models import TicketAssignment, TicketForm, TicketRead
 from .database import Base
 
 KNOWLEDGE_REVISION = "0001_knowledge_documents"
@@ -30,8 +30,10 @@ SHIPPING_NOTIFICATION_TABLES = (ShippingNotificationRead.__table__,)
 SUPPORT_INVESTIGATION_REVISION = "0009_support_investigation_results"
 SUPPORT_INVESTIGATION_TABLES = (SupportInvestigationResult.__table__,)
 ACCOUNT_SECURITY_REVISION = "0010_account_security"
+TICKET_ASSIGNMENT_REVISION = "0011_ticket_assignment"
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
-                   + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES)
+                   + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES
+                   + (TicketAssignment.__table__,))
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -119,4 +121,15 @@ def initialize_schema(engine: Engine) -> None:
             AccountAudit.__table__.create(connection, checkfirst=True)
             connection.execute(revisions.insert().values(
                 revision=ACCOUNT_SECURITY_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if TICKET_ASSIGNMENT_REVISION not in applied:
+            columns = {column["name"] for column in inspect(connection).get_columns("tickets")}
+            if "assignee_id" not in columns:
+                connection.exec_driver_sql("ALTER TABLE tickets ADD COLUMN assignee_id INTEGER REFERENCES accounts(id)")
+            if "priority" not in columns:
+                connection.exec_driver_sql("ALTER TABLE tickets ADD COLUMN priority VARCHAR NOT NULL DEFAULT '普通'")
+            connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tickets_assignee ON tickets (assignee_id)")
+            TicketAssignment.__table__.create(connection, checkfirst=True)
+            connection.execute(revisions.insert().values(
+                revision=TICKET_ASSIGNMENT_REVISION, applied_at=datetime.now(timezone.utc),
             ))

@@ -35,7 +35,25 @@ export interface TrackingView {
   remaining_nodes?: { location: string; coordinates: [number, number] }[]
 }
 export interface Ticket { id: number; order_number: string; status: string }
-export interface SupportTicketSummary extends Ticket {
+export type TicketPriority = '高' | '普通' | '低'
+export interface TicketStaff { id: number; display_name: string }
+export interface TicketAccess {
+  assignee: TicketStaff | null
+  priority: TicketPriority
+  can_claim: boolean
+  can_assign: boolean
+  can_process: boolean
+}
+export interface TicketAssignment {
+  id: number
+  previous_assignee: TicketStaff | null
+  assignee: TicketStaff
+  actor: TicketStaff
+  action: 'claim' | 'assign' | 'transfer'
+  reason: string
+  occurred_at: string
+}
+export interface SupportTicketSummary extends Ticket, TicketAccess {
   title: string
   issue_type: string
   reopen_pending: boolean
@@ -67,7 +85,7 @@ export interface BuyerTicketDetail extends BuyerTicketSummary {
   reopen_pending: boolean
 }
 export interface TicketNotification { ticket_id: number; event_id: number; kind: string; title: string; occurred_at: string; unread: boolean }
-export interface SupportTicket extends BuyerTicket {
+export interface SupportTicket extends BuyerTicket, TicketAccess {
   title: string
   issue_type: string
   reopen_pending: boolean
@@ -76,6 +94,7 @@ export interface SupportTicket extends BuyerTicket {
   investigation_id: string | null
   question: string | null
   tracking_number: string | null
+  assignments: TicketAssignment[]
   evidence: {
     运单号: string
     签收?: Pick<TrackingEvent, 'sequence' | 'status' | 'location' | 'occurred_at'>

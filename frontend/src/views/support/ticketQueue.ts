@@ -35,8 +35,11 @@ export function compareTickets(left: SupportTicketSummary, right: SupportTicketS
 
 export const updatedTicket = ref<SupportTicket>()
 
+const publicKinds = new Set(['submitted', 'buyer_message', 'started', 'reply', 'completed', 'resolved',
+  'closed', 'reopen_requested', 'reopened', 'reopen_rejected'])
+
 export function isPublicTicketEvent(event: TicketEvent) {
-  return !['station_report', 'verification_note', 'verification_follow_up_result'].includes(event.kind)
+  return publicKinds.has(event.kind)
 }
 
 export function useTicketQueue() {
@@ -63,7 +66,9 @@ export function useTicketQueue() {
     const latest = ticket.events.filter(isPublicTicketEvent).at(-1)
     tickets.value = tickets.value.map(row => row.id === ticket.id ? {
       ...row, status: ticket.status, reopen_pending: ticket.reopen_pending,
-      pending_follow_up_count: ticket.pending_follow_up_ids.length,
+      assignee: ticket.assignee, priority: ticket.priority,
+      can_claim: ticket.can_claim, can_assign: ticket.can_assign, can_process: ticket.can_process,
+      pending_follow_up_count: ticket.can_process ? ticket.pending_follow_up_ids.length : row.pending_follow_up_count,
       latest_event_kind: latest?.kind ?? null, latest_event_at: latest?.occurred_at ?? null,
       latest_event_id: latest?.id ?? null,
     } : row)

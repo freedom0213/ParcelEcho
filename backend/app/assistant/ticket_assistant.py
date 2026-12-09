@@ -165,9 +165,11 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
             ("human", json.dumps(payload, ensure_ascii=False)),
         ])
         draft, review = _parse_draft(response.text)
-        if source is not None:
-            with sessions() as db:
-                require_current_evidence(source.evidence_version, support_detail(db, user, ticket_id).evidence_version)
+        with sessions() as db:
+            # 工单可能在模型返回前已经转派，旧负责人不能再拿到草稿。
+            current = support_detail(db, user, ticket_id)
+            if source is not None:
+                require_current_evidence(source.evidence_version, current.evidence_version)
         trace.mark_answer_ready(agent=AGENT, evidence="已生成待客服复核的回复草稿。")
         status = "完成"
     except AuthenticationError:

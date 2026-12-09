@@ -32,6 +32,7 @@ def test_ticket_workflow_enforces_turns_and_keeps_read_state(tmp_path):
         reply = {"text": "请说明破损范围。", "action": "reply"}
         assert buyer.post(detail + "/messages", json={"text": "补充"}).status_code == 409
         assert support.post(staff + "/messages", json=reply).status_code == 409
+        assert support.post(staff + "/claim").json()["status"] == "待核实"
         assert support.post(staff + "/start").is_success
         assert support.post(staff + "/messages", json=reply).json()["status"] == "待买家补充"
         assert support.post(staff + "/messages", json=reply).status_code == 409

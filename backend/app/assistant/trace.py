@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from datetime import datetime, timezone
 from threading import Lock
 from time import perf_counter
 from uuid import uuid4
 
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.knowledge.schemas import KnowledgeSource
 from .models import AssistantRunContext, InvestigationHandoff, InvestigationRun, SupportInvestigationResult
@@ -102,9 +104,14 @@ class RunTrace:
         self.publish(index, "answer_ready", "done")
 
     def persist(self, sessions: sessionmaker, status: str, handoff: InvestigationHandoff | None = None,
-                *, result: SupportInvestigationResult | None = None):
+                *, result: SupportInvestigationResult | None = None,
+                before_result: Callable[[Session], None] | None = None):
         """保存运行轨迹，并在同一事务中写入本次调查可复用的原始证据。"""
         with sessions() as db:
+            if before_result is not None:
+                # 与转派争用同一写锁，确保结果落库前仍有权处理工单。
+                db.execute(text("BEGIN IMMEDIATE"))
+                before_result(db)
             save_run(db, InvestigationRun(
                 number=self.number, started_at=self.started_at, order_number=self.order_number,
                 status=status, elapsed_ms=round((perf_counter() - self.started) * 1000),

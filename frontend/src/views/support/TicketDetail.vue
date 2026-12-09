@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TrackingEvent } from '../../api/client'
+import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TicketPriority, type TicketStaff,
+  type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
@@ -20,6 +21,18 @@ const sections = [
 ] as const
 const activeSection = ref<(typeof sections)[number]['id']>('progress')
 const ticket = ref<SupportTicket>()
+const assignmentOpen = ref(false)
+const assignmentCandidates = ref<TicketStaff[]>([])
+const assignmentTarget = ref('')
+const assignmentPrevious = ref<number | null>(null)
+const assignmentReason = ref('')
+const priorityChoice = ref<TicketPriority>('普通')
+const priorityOptions = (['高', '普通', '低'] as const).map(value => ({ value, label: value }))
+const assignmentOptions = computed(() => assignmentCandidates.value.map(staff => ({
+  value: String(staff.id), label: staff.display_name + ' · #' + staff.id,
+})))
+const showPriority = computed(() => ticket.value?.can_process && (ticket.value.reopen_pending
+  || !['已解决', '已关闭'].includes(ticket.value.status)))
 const draft = ref('')
 const showVerification = ref(false)
 const verificationSources = [
@@ -275,6 +288,55 @@ async function insertGenerated() {
     replyInput.value?.focus()
   }
 }
+async function openAssignment() {
+  const current = ticket.value
+  if (!current?.can_assign || pending.value) return
+  if (assignmentOpen.value) {
+    assignmentOpen.value = false
+    return
+  }
+  pending.value = true
+  error.value = ''
+  try {
+    assignmentCandidates.value = await api<TicketStaff[]>('/support/ticket-assignees')
+    assignmentPrevious.value = current.assignee?.id ?? null
+    assignmentTarget.value = ''
+    assignmentReason.value = ''
+    assignmentOpen.value = true
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '无法读取可分派客服。'
+  } finally {
+    pending.value = false
+  }
+}
+
+async function saveOwnership(action: 'claim' | 'assignment' | 'priority') {
+  if (pending.value) return
+  pending.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const body = action === 'assignment'
+      ? { assignee_id: Number(assignmentTarget.value), previous_assignee_id: assignmentPrevious.value, reason: assignmentReason.value }
+      : action === 'priority' ? { priority: priorityChoice.value } : {}
+    ticket.value = await api<SupportTicket>(path + '/' + action, body)
+    updatedTicket.value = ticket.value
+    assignmentOpen.value = false
+    notice.value = { claim: '已领取工单。', assignment: '已更新工单负责人。', priority: '已保存优先级。' }[action]
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '操作失败，请重试。'
+    if (cause instanceof ApiError && cause.code === 'ticket_assignment_changed') {
+      try {
+        ticket.value = await api<SupportTicket>(path)
+        updatedTicket.value = ticket.value
+        assignmentPrevious.value = ticket.value.assignee?.id ?? null
+      } catch { /* 保留原有冲突提示。 */ }
+    }
+  } finally {
+    pending.value = false
+  }
+}
+
 async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up') {
   if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
@@ -332,10 +394,28 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       await nextTick()
       const button = draftRecheckButton.value?.$el as HTMLElement | undefined
       button?.focus()
-    } else error.value = cause instanceof Error ? cause.message : '工单操作失败'
+    } else {
+      error.value = cause instanceof Error ? cause.message : '工单操作失败'
+      if (cause instanceof ApiError && ['ticket_assigned_elsewhere', 'ticket_unassigned'].includes(cause.code ?? '')) {
+        try {
+          ticket.value = await api<SupportTicket>(path)
+          updatedTicket.value = ticket.value
+        } catch { /* 保留原有权限提示。 */ }
+      }
+    }
   }
   finally { pending.value = false }
 }
+watch(() => ticket.value?.priority, value => { if (value) priorityChoice.value = value })
+watch(() => ticket.value?.can_process, allowed => {
+  if (allowed) return
+  assistantOpen.value = false
+  investigationOpen.value = false
+  evidenceReview.value = undefined
+  generated.value = undefined
+  showVerification.value = false
+  followUpEditor.value = undefined
+})
 onMounted(() => request())
 </script>
 
@@ -348,13 +428,17 @@ onMounted(() => request())
         <div class="staff-ticket-meta" v-if="ticket">
           <span class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
           <span>工单 #{{ ticket.id }}</span><span>{{ ticket.order_number }}</span><span>{{ ticket.issue_type }}</span>
+          <span>负责人 · {{ ticket.assignee?.display_name ?? '未分配' }}</span><span>优先级 · {{ ticket.priority }}</span>
         </div>
       </div>
       <div class="staff-ticket-actions">
         <Button variant="outline" :disabled="pending" @click="request()">刷新工单</Button>
-        <Button v-if="ticket" ref="assistantToggle" variant="outline" class="staff-ai-button" :aria-expanded="assistantOpen"
+        <Button v-if="ticket?.can_assign" variant="outline" :disabled="pending" :aria-expanded="assignmentOpen"
+          @click="openAssignment">{{ ticket.assignee ? '转派工单' : '分配工单' }}</Button>
+        <Button v-if="ticket?.can_claim" :disabled="pending" @click="saveOwnership('claim')">领取工单</Button>
+        <Button v-if="ticket?.can_process" ref="assistantToggle" variant="outline" class="staff-ai-button" :aria-expanded="assistantOpen"
           aria-controls="ticket-assistant" @click="assistantOpen = !assistantOpen">{{ assistantOpen ? '收起 AI 助手' : '打开 AI 助手' }}</Button>
-        <Button v-if="ticket?.status === '待核实'" :disabled="pending" @click="request('start')">开始核实</Button>
+        <Button v-if="ticket?.can_process && ticket.status === '待核实'" :disabled="pending" @click="request('start')">开始核实</Button>
       </div>
     </header>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -362,6 +446,19 @@ onMounted(() => request())
       <p v-if="notice" class="staff-notice" role="status">{{ notice }}</p>
     </Transition>
     <StaffLoading v-if="pending && !ticket" label="正在加载工单…" />
+    <section v-if="ticket?.can_assign && assignmentOpen" class="support-card support-detail-card" aria-label="分配工单">
+      <form class="resource-fields" @submit.prevent="saveOwnership('assignment')">
+        <StaffSelect v-model="assignmentTarget" label="接手客服" placeholder="请选择接手客服" :disabled="pending"
+          :options="assignmentOptions.filter(option => option.value !== String(ticket?.assignee?.id))" required />
+        <label>分派原因<textarea v-model="assignmentReason" rows="2" maxlength="500" required :disabled="pending" /></label>
+        <Button type="submit" :disabled="pending || !assignmentTarget || Number(assignmentTarget) === ticket.assignee?.id || !assignmentReason.trim()">
+          {{ ticket.assignee ? '确认转派' : '确认分配' }}
+        </Button>
+      </form>
+    </section>
+    <p v-if="ticket && !ticket.can_process" class="muted">
+      {{ ticket.can_claim ? '领取后即可核实、记录进展和回复买家。' : '当前为只读预览。' }}
+    </p>
     <div v-if="ticket" class="support-detail staff-ticket-grid" :class="{ 'with-assistant': assistantOpen }"
       :style="{ '--assistant-width': assistantWidth + 'px' }">
       <div class="support-detail-main">
@@ -387,7 +484,7 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <h2>买家可见的处理进度</h2>
         <TicketProgress :events="published" />
-        <form v-if="ticket.status === '核实中'" @submit.prevent="request('feedback')">
+        <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="request('feedback')">
           <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
             :options="reportOptions" :disabled="pending || generating" />
           <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
@@ -409,7 +506,7 @@ onMounted(() => request())
           <Button type="submit" :disabled="pending || needsDraftReview || !draft.trim()">发布回复</Button>
         </form>
         <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
-        <form v-else-if="ticket.reopen_pending" @submit.prevent="request('reopen')">
+        <form v-else-if="ticket.can_process && ticket.reopen_pending" @submit.prevent="request('reopen')">
           <StaffSelect v-model="reopenDecision" label="重新开启审核" :options="reopenOptions" :disabled="pending" />
           <label for="reopen-decision">审核说明
             <textarea id="reopen-decision" v-model="draft" maxlength="1500" rows="3" :disabled="pending"></textarea>
@@ -423,7 +520,7 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <div class="evidence-heading">
           <h2>订单与物流</h2>
-          <Button v-if="supportsEvidenceReview" variant="outline" size="sm"
+          <Button v-if="ticket.can_process && supportsEvidenceReview" variant="outline" size="sm"
             :disabled="checking || pending || generating" @click="checkEvidence">
             {{ checking ? '正在核对…' : `${evidenceReview ? '重新核对' : '核对'}${evidenceTitle}` }}
           </Button>
@@ -441,7 +538,7 @@ onMounted(() => request())
             <dd v-else>暂无签收记录</dd>
           </template>
         </dl>
-        <section v-if="currentEvidence" class="evidence-review" aria-live="polite" aria-labelledby="evidence-review-title">
+        <section v-if="ticket.can_process && currentEvidence" class="evidence-review" aria-live="polite" aria-labelledby="evidence-review-title">
           <h3 id="evidence-review-title" ref="evidenceHeading" tabindex="-1">本次核对结果</h3>
           <dl>
             <dt>最新物流</dt>
@@ -516,11 +613,27 @@ onMounted(() => request())
             <p><b>待核实</b> · {{ ticket.evidence.待核实 }}</p>
           </details>
         </template>
-        <Button v-if="ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看买家端 AI 调查记录</Button>
+        <Button v-if="ticket.can_process && ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看买家端 AI 调查记录</Button>
       </section>
       </section>
       <section v-show="activeSection === 'verification'" id="ticket-panel-verification" class="staff-ticket-panel"
         role="tabpanel" aria-labelledby="ticket-tab-verification" tabindex="0">
+      <section v-if="showPriority || ticket.assignments.length" class="support-card support-detail-card">
+        <h2>工单归属与优先级</h2>
+        <form v-if="showPriority" class="resource-fields" @submit.prevent="saveOwnership('priority')">
+          <StaffSelect v-model="priorityChoice" label="优先级" :options="priorityOptions" :disabled="pending" />
+          <Button type="submit" size="sm" :disabled="pending || priorityChoice === ticket.priority">保存优先级</Button>
+        </form>
+        <ol v-if="ticket.assignments.length" class="ticket-timeline">
+          <li v-for="entry in ticket.assignments" :key="entry.id">
+            <small>{{ ticketTime(entry.occurred_at) }} · {{ entry.actor.display_name }}</small>
+            <p v-if="entry.action === 'claim'">领取工单 · {{ entry.assignee.display_name }}</p>
+            <p v-else-if="entry.action === 'transfer'">转派 · {{ entry.previous_assignee?.display_name }} → {{ entry.assignee.display_name }}</p>
+            <p v-else>分配 · {{ entry.assignee.display_name }}</p>
+            <p v-if="entry.reason" class="ticket-reply">{{ entry.reason }}</p>
+          </li>
+        </ol>
+      </section>
       <section v-if="!usesScanReview || reports.length" class="support-card support-detail-card">
         <h2>驿站反馈 <small>内部核实记录 · 模拟</small></h2>
         <p v-if="!reports.length" class="muted">暂无驿站反馈。</p>
@@ -534,12 +647,12 @@ onMounted(() => request())
       <section class="support-card support-detail-card" aria-labelledby="verification-notes-title">
         <div class="evidence-heading">
           <h2 id="verification-notes-title">内部核实记录 <small>仅客服可见</small></h2>
-          <Button v-if="ticket.status === '核实中'" type="button" variant="outline" size="sm" :disabled="pending"
+          <Button v-if="ticket.can_process && ticket.status === '核实中'" type="button" variant="outline" size="sm" :disabled="pending"
             :aria-expanded="showVerification" aria-controls="verification-form" @click="showVerification = !showVerification">
             {{ showVerification ? '收起记录表单' : '添加核实记录' }}
           </Button>
         </div>
-        <form v-if="showVerification && ticket.status === '核实中'" id="verification-form" class="resource-fields"
+        <form v-if="ticket.can_process && showVerification && ticket.status === '核实中'" id="verification-form" class="resource-fields"
           @submit.prevent="request('verification')">
           <StaffSelect v-model="verification.source" label="核实对象" placeholder="请选择核实对象"
             :options="verificationSources" required :disabled="pending" />
@@ -582,7 +695,7 @@ onMounted(() => request())
       </section>
       </div>
       <Transition name="staff-assistant">
-      <aside v-show="assistantOpen" id="ticket-assistant" class="support-card support-assistant staff-assistant" aria-labelledby="assistant-title">
+      <aside v-if="ticket.can_process" v-show="assistantOpen" id="ticket-assistant" class="support-card support-assistant staff-assistant" aria-labelledby="assistant-title">
         <header class="support-card-head">
           <div><h2 id="assistant-title">工单 AI 助手</h2><p>工单 #{{ ticket.id }} · {{ ticket.order_number }}</p></div>
           <Button variant="ghost" size="icon-sm" aria-label="收起 AI 助手" @click="closeAssistant">×</Button>

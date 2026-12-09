@@ -16,6 +16,22 @@ class Ticket(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     order_number: Mapped[str] = mapped_column(ForeignKey("orders.number"))
     status: Mapped[str]
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
+    priority: Mapped[str] = mapped_column(server_default="普通")
+
+
+class TicketAssignment(Base):
+    """记录领取和转派的实际人员、理由及接收人。"""
+
+    __tablename__ = "ticket_assignments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    previous_assignee_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
+    assignee_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    action: Mapped[str]
+    reason: Mapped[str]
+    occurred_at: Mapped[str]
 
 
 class TicketCase(Base):

@@ -2,9 +2,10 @@ from fastapi import APIRouter
 
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
-from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
+from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
                       PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
-                      TicketMessage, TicketNotification, TicketReadMark, VerificationFollowUpResult, VerificationNote)
+                      SetTicketPriority, TicketMessage, TicketNotification, TicketReadMark, TicketStaff,
+                      VerificationFollowUpResult, VerificationNote)
 
 router = APIRouter(prefix="/api", tags=["人工核实"])
 
@@ -71,8 +72,32 @@ def list_tickets(user: CurrentAccount, db: Database):
 
 @router.get("/support/tickets/{ticket_id}", response_model=SupportTicket)
 def detail(ticket_id: int, user: CurrentAccount, db: Database):
-    """读取客服所需的工单证据及内部反馈。"""
-    return service.support_detail(db, user, ticket_id)
+    """返回工单详情，并按归属控制内部核实材料的可见范围。"""
+    return service.support_detail(db, user, ticket_id, preview=True)
+
+
+@router.get("/support/ticket-assignees", response_model=list[TicketStaff])
+def assignable_staff(user: SupportAccount, db: Database):
+    """供管理员选择工单接手人。"""
+    return service.assignable_staff(db, user)
+
+
+@router.post("/support/tickets/{ticket_id}/claim", response_model=SupportTicket)
+def claim(ticket_id: int, user: SupportAccount, db: Database):
+    """将公共队列工单领取到本人名下。"""
+    return service.claim_ticket(db, user, ticket_id)
+
+
+@router.post("/support/tickets/{ticket_id}/assignment", response_model=SupportTicket)
+def assign(ticket_id: int, data: AssignTicket, user: SupportAccount, db: Database):
+    """将工单分配或转派给指定客服。"""
+    return service.assign_ticket(db, user, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/priority", response_model=SupportTicket)
+def set_priority(ticket_id: int, data: SetTicketPriority, user: SupportAccount, db: Database):
+    """更新手动指定的工单优先级。"""
+    return service.set_priority(db, user, ticket_id, data.priority)
 
 
 @router.post("/support/tickets/{ticket_id}/start", response_model=SupportTicket)

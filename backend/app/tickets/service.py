@@ -12,10 +12,10 @@ from app.orders.models import Order
 from app.orders.service import order_detail
 from . import repository
 from .evidence_version import evidence_version, require_current_evidence
-from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
-from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
+from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm, TicketRead
+from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
-                      TicketNotification, VerificationNote)
+                      TicketAccess, TicketAssignmentView, TicketNotification, TicketPriority, TicketStaff, VerificationNote)
 
 PENDING = "待核实"
 IN_PROGRESS = "核实中"
@@ -75,18 +75,122 @@ def _write_lock(db: Session) -> None:
     db.execute(text("BEGIN IMMEDIATE"))
 
 
+def _ticket_access(user: Account, ticket: Ticket, assignee: Account | None, reopen_pending: bool) -> TicketAccess:
+    """计算当前客服的领取、分派和处理权限。"""
+    actionable = ticket.status not in {RESOLVED, CLOSED} or reopen_pending
+    return TicketAccess(
+        assignee=TicketStaff.model_validate(assignee) if assignee else None,
+        priority=ticket.priority,
+        can_claim=actionable and ticket.assignee_id is None,
+        can_assign=actionable and user.role == "admin",
+        can_process=ticket.assignee_id is not None and (ticket.assignee_id == user.id or user.role == "admin"),
+    )
+
+
+def _require_assignee(user: Account, ticket: Ticket) -> None:
+    """在工单写入口和内部资料读取入口校验人员归属。"""
+    if ticket.assignee_id is None:
+        raise HTTPException(409, {"code": "ticket_unassigned", "message": "请先领取或分配这张工单。"})
+    if ticket.assignee_id != user.id and user.role != "admin":
+        raise HTTPException(403, {"code": "ticket_assigned_elsewhere", "message": "这张工单由其他客服负责。"})
+
+
+def _eligible_for_assignment(db: Session, ticket: Ticket) -> None:
+    """让进行中的工单和待审核的重开申请可以进入待领取池。"""
+    if ticket.status in {RESOLVED, CLOSED} and not _reopen_pending(repository.ticket_events(db, ticket.id)):
+        raise HTTPException(409, "已结束且无待审核申请的工单不能领取或转派。")
+
+
+def _save_assignment(db: Session, ticket: Ticket, actor: Account, assignee_id: int, action: str, reason: str) -> None:
+    """原子保存当前负责人及内部归属历史；既有跟进事项仍由该工单负责人办理。"""
+    db.add(TicketAssignment(ticket_id=ticket.id, previous_assignee_id=ticket.assignee_id,
+                            assignee_id=assignee_id, actor_id=actor.id, action=action, reason=reason,
+                            occurred_at=datetime.now(timezone.utc).isoformat()))
+    ticket.assignee_id = assignee_id
+    db.commit()
+
+
+def claim_ticket(db: Session, user: Account, ticket_id: int) -> SupportTicket:
+    """领取公共队列中的工单，保持原业务状态。"""
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    if ticket.assignee_id is not None:
+        if ticket.assignee_id == user.id:
+            return support_detail(db, user, ticket_id, preview=True)
+        raise HTTPException(409, {"code": "ticket_assignment_changed", "message": "这张工单已被其他客服领取。"})
+    _eligible_for_assignment(db, ticket)
+    _save_assignment(db, ticket, user, user.id, "claim", "")
+    return support_detail(db, user, ticket_id, preview=True)
+
+
+def assign_ticket(db: Session, user: Account, ticket_id: int, data: AssignTicket) -> SupportTicket:
+    """管理员分派或转派给启用的客服，并拒绝覆盖更新后的负责人。"""
+    require_role(user, "admin")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    _eligible_for_assignment(db, ticket)
+    if ticket.assignee_id != data.previous_assignee_id:
+        raise HTTPException(409, {"code": "ticket_assignment_changed", "message": "负责人已更新，请刷新后重试。"})
+    target = db.get(Account, data.assignee_id)
+    if not target or not target.enabled or target.role not in {"support", "admin"}:
+        raise HTTPException(422, "请选择已启用的客服账号。")
+    if target.id != ticket.assignee_id:
+        action = "assign" if ticket.assignee_id is None else "transfer"
+        _save_assignment(db, ticket, user, target.id, action, data.reason)
+    return support_detail(db, user, ticket_id, preview=True)
+
+
+def assignable_staff(db: Session, user: Account) -> list[TicketStaff]:
+    """向管理员提供可以接手工单的已启用后台账号。"""
+    require_role(user, "admin")
+    accounts = db.scalars(select(Account).where(Account.enabled.is_(True), Account.role.in_(("support", "admin")))
+                          .order_by(Account.display_name, Account.id))
+    return [TicketStaff.model_validate(account) for account in accounts]
+
+
+def set_priority(db: Session, user: Account, ticket_id: int, priority: TicketPriority) -> SupportTicket:
+    """由有处理权限的客服手动设置优先级。"""
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
+    _eligible_for_assignment(db, ticket)
+    if ticket.priority != priority:
+        ticket.priority = priority
+        db.commit()
+    return support_detail(db, user, ticket_id, preview=True)
+
+
+def _assignment_history(db: Session, ticket: Ticket) -> list[TicketAssignmentView]:
+    """解析一次工单的结构化领取及转派历史。"""
+    rows = list(db.scalars(select(TicketAssignment).where(TicketAssignment.ticket_id == ticket.id)
+                           .order_by(TicketAssignment.id.desc())))
+    ids = {account_id for row in rows for account_id in (row.actor_id, row.assignee_id, row.previous_assignee_id)
+           if account_id is not None}
+    staff = {account.id: TicketStaff.model_validate(account)
+             for account in db.scalars(select(Account).where(Account.id.in_(ids)))}
+    return [TicketAssignmentView(id=row.id, previous_assignee=staff.get(row.previous_assignee_id),
+                                 assignee=staff[row.assignee_id], actor=staff[row.actor_id],
+                                 action=row.action, reason=row.reason, occurred_at=row.occurred_at) for row in rows]
+
+
 def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
     """仅后台账号可读取工单队列。"""
     require_role(user, "support")
     pending = repository.tickets_awaiting_reopen(db)
     follow_ups = repository.verification_follow_up_counts(db)
+    rows = repository.list_tickets(db)
+    ids = {ticket.assignee_id for ticket, *_ in rows if ticket.assignee_id is not None}
+    staff = {account.id: account for account in db.scalars(select(Account).where(Account.id.in_(ids)))}
     return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
                                  title=title or "包裹签收核实", issue_type=issue_type or "签收核实",
                                  reopen_pending=ticket.id in pending, latest_event_kind=kind,
                                  latest_event_at=occurred_at, latest_event_id=event_id,
                                  pending_follow_up_count=follow_ups.get(ticket.id, 0)
-                                 if ticket.status not in {RESOLVED, CLOSED} else 0)
-            for ticket, kind, occurred_at, event_id, title, issue_type in repository.list_tickets(db)]
+                                 if ticket.status not in {RESOLVED, CLOSED} else 0,
+                                 **_ticket_access(user, ticket, staff.get(ticket.assignee_id), ticket.id in pending).model_dump())
+            for ticket, kind, occurred_at, event_id, title, issue_type in rows]
 
 
 def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | None = None) -> BuyerTicket:
@@ -189,16 +293,18 @@ def request_reopen(db: Session, user: Account, ticket_id: int, reason: str) -> B
 
 
 def decide_reopen(db: Session, user: Account, ticket_id: int, data: ReopenDecision) -> SupportTicket:
+    """审核已领取工单的买家重开请求。"""
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     if ticket.status not in REOPENABLE or not _reopen_pending(repository.ticket_events(db, ticket_id)):
         raise HTTPException(409, "当前没有待审核的重新开启申请")
     if data.approve:
         ticket.status = IN_PROGRESS
     _append(db, ticket, "reopened" if data.approve else "reopen_rejected", data.text)
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)
 
 
 def support_message(db: Session, user: Account, ticket_id: int, data: SupportMessage) -> SupportTicket:
@@ -206,6 +312,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
     events = repository.ticket_events(db, ticket.id) if data.action == "progress" or data.evidence_version else []
@@ -213,7 +320,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
         latest = next((event for event in reversed(events) if event.kind in PUBLIC_TICKET_EVENT_KINDS), None)
         if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
             db.commit()
-            return support_detail(db, user, ticket_id)
+            return support_detail(db, user, ticket_id, preview=True)
     if data.evidence_version:
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
     ticket.status = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
@@ -223,7 +330,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
         _append(db, ticket, "completed" if data.action == "complete" else "closed",
                 "客服已提交处理结果，等待买家确认。" if data.action == "complete" else "客服已关闭工单。")
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)
 
 
 def add_verification_note(db: Session, user: Account, ticket_id: int, data: VerificationNote) -> SupportTicket:
@@ -231,6 +338,7 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "工单进入核实中后才能添加内部核实记录。")
 
@@ -245,7 +353,7 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
             or previous.follow_up_pending != bool(data.follow_up)):
         _append(db, ticket, "verification_note", message, outcome=outcome)
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)
 
 
 def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, note_id: int,
@@ -254,6 +362,7 @@ def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, 
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     note = db.get(TicketEvent, note_id)
     if not note or note.ticket_id != ticket_id or note.kind != "verification_note":
         raise HTTPException(404, "找不到对应的内部核实记录")
@@ -270,7 +379,7 @@ def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, 
         # 结果独立保存并关联原记录，保留原核实内容和两个时间点。
         _append(db, ticket, "verification_follow_up_result", result, report_id=note.id)
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)
 
 
 def mark_read(db: Session, user: Account, ticket_id: int, event_id: int) -> None:
@@ -320,25 +429,33 @@ def confirm_resolution(db: Session, user: Account, ticket_id: int) -> BuyerTicke
     return _buyer_view(db, ticket)
 
 
-def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
-    """提供工单往来、内部核实材料以及用于校验草稿的证据版本。"""
+def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool = False) -> SupportTicket:
+    """提供工单详情；只读预览仅包含公开记录和已有归属信息。"""
     require_role(user, "support")
     ticket = _ticket(db, ticket_id)
+    if not preview:
+        _require_assignee(user, ticket)
     handoff = repository.source_investigation(db, ticket.id)
     form = db.get(TicketForm, ticket.id)
     order = db.get(Order, ticket.order_number)
     events = repository.ticket_events(db, ticket.id)
+    reopen_pending = _reopen_pending(events)
+    access = _ticket_access(user, ticket, db.get(Account, ticket.assignee_id) if ticket.assignee_id else None,
+                            reopen_pending)
+    internal = access.can_process or user.role == "admin"
     question = handoff.question if handoff else next((event.text for event in events if event.kind == "buyer_message"), None)
     return SupportTicket(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
-                         investigation_id=handoff.number if handoff else None,
+                         investigation_id=handoff.number if handoff and internal else None,
                          question=question, title=form.title if form else "包裹签收核实",
-                         issue_type=form.issue_type if form else "签收核实", reopen_pending=_reopen_pending(events),
-                         evidence=handoff.evidence if handoff else None,
+                         issue_type=form.issue_type if form else "签收核实", reopen_pending=reopen_pending,
+                         evidence=handoff.evidence if handoff and internal else None,
                          tracking_number=order.tracking_number if order else None,
                          evidence_version=evidence_version(db, ticket, events),
                          pending_follow_up_ids=[e.id for e in events if e.follow_up_pending]
-                         if ticket.status not in {RESOLVED, CLOSED} else [],
-                         events=[TicketEventView.model_validate(e) for e in events])
+                         if internal and ticket.status not in {RESOLVED, CLOSED} else [],
+                         events=[TicketEventView.model_validate(e) for e in events] if internal else _public_events(events),
+                         assignments=_assignment_history(db, ticket) if internal else [],
+                         **access.model_dump())
 
 
 def start_review(db: Session, user: Account, ticket_id: int) -> SupportTicket:
@@ -346,13 +463,14 @@ def start_review(db: Session, user: Account, ticket_id: int) -> SupportTicket:
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     if ticket.status == PENDING:
         ticket.status = IN_PROGRESS
         _append(db, ticket, "started", "客服正在核实包裹交接情况。")
     elif ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单无法开始核实")
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)
 
 
 def record_station_report(db: Session, ticket_id: int, outcome: str) -> int:
@@ -381,10 +499,11 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     require_role(user, "support")
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
     events = repository.ticket_events(db, ticket.id)
     if any(e.source_report_id == data.report_id for e in events):
         db.commit()
-        return support_detail(db, user, ticket_id)
+        return support_detail(db, user, ticket_id, preview=True)
     report = next((e for e in events if e.id == data.report_id and e.kind == "station_report"), None)
     message = data.text.strip()
     if ticket.status != IN_PROGRESS or report is None or not message:
@@ -399,4 +518,4 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     if report.outcome == "found":
         _append(db, ticket, "completed", "客服已提交核实结果，等待买家确认。")
     db.commit()
-    return support_detail(db, user, ticket_id)
+    return support_detail(db, user, ticket_id, preview=True)

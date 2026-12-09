@@ -10,7 +10,7 @@ from langchain.tools import tool
 from langchain_core.tools import ToolException
 from openai import AuthenticationError
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import Account
 from app.logistics.signature import is_station_signature, latest_signature, signature_materials
@@ -148,8 +148,11 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
         assessment = result.get("structured_response")
         if assessment is None:
             raise HTTPException(502, "签收调查未返回完整结论，请重试或手动核对物流证据。")
-        with sessions() as db:
+
+        def verify_result_access(db: Session) -> None:
+            """在调查结果落库前重新校验工单权限与证据版本。"""
             require_current_evidence(ticket.evidence_version, support_detail(db, user, ticket_id).evidence_version)
+
         reply = SupportInvestigationReply(
             assessment=assessment, steps=trace.steps, sources=list(trace.sources.values()),
             investigation_id=trace.number, evidence_version=ticket.evidence_version,
@@ -157,7 +160,7 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
         trace.persist(sessions, "完成", result=SupportInvestigationResult(
             number=trace.number, evidence_version=ticket.evidence_version,
             observations=observations, assessment=assessment.model_dump(),
-        ))
+        ), before_result=verify_result_access)
         status = "完成"
         return reply
     except AuthenticationError:
