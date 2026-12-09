@@ -3,13 +3,13 @@ from sqlalchemy.orm import Session
 
 from app.assistant.models import InvestigationHandoff
 from app.orders.models import Order
-from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
+from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 
 
 def list_tickets(db: Session):
     """每张工单附带最近一条公开进展。"""
     latest = (select(TicketEvent.id).where(TicketEvent.ticket_id == Ticket.id,
-                                           TicketEvent.kind != "station_report")
+                                           TicketEvent.kind.in_(PUBLIC_TICKET_EVENT_KINDS))
               .order_by(TicketEvent.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
     query = (select(Ticket, TicketEvent.kind, TicketEvent.occurred_at, TicketEvent.id)
              .outerjoin(TicketEvent, TicketEvent.id == latest).order_by(Ticket.id.desc()))
@@ -39,8 +39,9 @@ def buyer_ticket_rows(db: Session, buyer_id: int, number: str | None = None):
 
 
 def public_events_by_ticket(db: Session, buyer_id: int, number: str | None = None) -> dict[int, list[TicketEvent]]:
+    """按工单获取买家可以看到的事件，内部材料通过公开事件白名单隔离。"""
     query = select(TicketEvent).join(Ticket).join(Order, Ticket.order_number == Order.number).where(
-        Order.buyer_id == buyer_id, TicketEvent.kind != "station_report",
+        Order.buyer_id == buyer_id, TicketEvent.kind.in_(PUBLIC_TICKET_EVENT_KINDS),
     )
     if number:
         query = query.where(Order.number == number)

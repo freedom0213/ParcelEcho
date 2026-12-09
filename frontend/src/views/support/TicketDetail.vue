@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TrackingEvent } from '../../api/client'
-import { ticketTone, updatedTicket } from './ticketQueue'
+import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import SupportDialog from './SupportDialog.vue'
@@ -12,6 +12,8 @@ const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ close: [] }>()
 const ticket = ref<SupportTicket>()
 const draft = ref('')
+const showVerification = ref(false)
+const verification = ref({ source: '', findings: '', follow_up: '' })
 const draftEvidenceVersion = ref<string>()
 const reviewedDraftVersion = ref<string>()
 const evidenceConflict = ref(false)
@@ -80,7 +82,8 @@ const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'stat
 const readyReports = computed(() => reports.value.filter(report =>
   !ticket.value?.events.some(e => e.source_report_id === report.id),
 ))
-const published = computed(() => ticket.value?.events.filter(e => e.kind !== 'station_report') ?? [])
+const published = computed(() => ticket.value?.events.filter(isPublicTicketEvent) ?? [])
+const verificationNotes = computed(() => ticket.value?.events.filter(event => event.kind === 'verification_note') ?? [])
 const latestBuyerUpdate = computed(() => {
   const messages = published.value.filter(event => event.kind === 'buyer_message' || event.kind === 'reopen_requested')
   const latest = messages.at(-1)
@@ -210,7 +213,7 @@ function insertGenerated() {
     replyInput.value?.focus()
   }
 }
-async function request(action?: 'start' | 'feedback' | 'reopen') {
+async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification') {
   if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
   pending.value = true
   error.value = ''
@@ -227,6 +230,10 @@ async function request(action?: 'start' | 'feedback' | 'reopen') {
     } else if (action === 'reopen') {
       ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: draft.value.trim() })
       draft.value = ''
+    } else if (action === 'verification') {
+      ticket.value = await api<SupportTicket>(path + '/verification-notes', verification.value)
+      verification.value = { source: '', findings: '', follow_up: '' }
+      showVerification.value = false
     } else {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
     }
@@ -381,6 +388,30 @@ onMounted(() => request())
           <li v-for="report in reports" :key="report.id">
             <small>{{ ticketTime(report.occurred_at) }}</small>
             <p>{{ report.text }}</p>
+          </li>
+        </ul>
+      </section>
+      <section class="support-card support-detail-card" aria-labelledby="verification-notes-title">
+        <div class="evidence-heading">
+          <h2 id="verification-notes-title">内部核实记录 <small>仅客服可见</small></h2>
+          <Button v-if="ticket.status === '核实中'" type="button" variant="outline" size="sm" :disabled="pending"
+            :aria-expanded="showVerification" aria-controls="verification-form" @click="showVerification = !showVerification">
+            {{ showVerification ? '收起记录表单' : '添加核实记录' }}
+          </Button>
+        </div>
+        <form v-if="showVerification && ticket.status === '核实中'" id="verification-form" class="resource-fields"
+          @submit.prevent="request('verification')">
+          <label>核实对象<input v-model="verification.source" maxlength="100" placeholder="例如，驿站或承运方" required :disabled="pending"></label>
+          <label>核实结果<textarea v-model="verification.findings" rows="3" maxlength="1000" required :disabled="pending" /></label>
+          <label>待跟进（选填）<textarea v-model="verification.follow_up" rows="2" maxlength="500" :disabled="pending" /></label>
+          <Button type="submit" size="sm" :disabled="pending || !verification.source.trim() || !verification.findings.trim()">
+            {{ pending ? '正在保存…' : '保存内部记录' }}
+          </Button>
+        </form>
+        <p v-if="!verificationNotes.length && !showVerification" class="muted">暂无内部核实记录。</p>
+        <ul v-if="verificationNotes.length" class="ticket-timeline" aria-live="polite">
+          <li v-for="note in verificationNotes" :key="note.id">
+            <small>{{ ticketTime(note.occurred_at) }}</small><p class="ticket-reply">{{ note.text }}</p>
           </li>
         </ul>
       </section>

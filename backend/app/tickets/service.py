@@ -12,10 +12,10 @@ from app.orders.models import Order
 from app.orders.service import order_detail
 from . import repository
 from .evidence_version import evidence_version, require_current_evidence
-from .models import Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
+from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
 from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
-                      TicketNotification)
+                      TicketNotification, VerificationNote)
 
 PENDING = "待核实"
 IN_PROGRESS = "核实中"
@@ -60,8 +60,9 @@ def _reopen_pending(events: list[TicketEvent] | list[TicketEventView]) -> bool:
 
 
 def _public_events(events: list[TicketEvent]) -> list[TicketEventView]:
+    """仅保留定义为公开的进展，并隐藏内部反馈引用。"""
     return [TicketEventView.model_validate(event).model_copy(update={"source_report_id": None})
-            for event in events if event.kind != "station_report"]
+            for event in events if event.kind in PUBLIC_TICKET_EVENT_KINDS]
 
 
 def _buyer_view(db: Session, ticket: Ticket) -> BuyerTicket:
@@ -205,7 +206,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
         raise HTTPException(409, "当前工单不开放客服留言")
     events = repository.ticket_events(db, ticket.id) if data.action == "progress" or data.evidence_version else []
     if data.action == "progress":
-        latest = next((event for event in reversed(events) if event.kind != "station_report"), None)
+        latest = next((event for event in reversed(events) if event.kind in PUBLIC_TICKET_EVENT_KINDS), None)
         if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
             db.commit()
             return support_detail(db, user, ticket_id)
@@ -221,12 +222,32 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     return support_detail(db, user, ticket_id)
 
 
+def add_verification_note(db: Session, user: Account, ticket_id: int, data: VerificationNote) -> SupportTicket:
+    """在核实中的工单追加内部记录，保持买家可见状态及进度独立。"""
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    if ticket.status != IN_PROGRESS:
+        raise HTTPException(409, "工单进入核实中后才能添加内部核实记录。")
+
+    message = f"核实对象 · {data.source}\n核实结果 · {data.findings}"
+    if data.follow_up:
+        message += f"\n待跟进 · {data.follow_up}"
+    events = repository.ticket_events(db, ticket.id)
+    # 连续重复提交同一条内容时沿用上一条记录，避免重复保存和失效草稿。
+    if not events or events[-1].kind != "verification_note" or events[-1].text != message:
+        _append(db, ticket, "verification_note", message)
+    db.commit()
+    return support_detail(db, user, ticket_id)
+
+
 def mark_read(db: Session, user: Account, ticket_id: int, event_id: int) -> None:
+    """推进买家的已读位置，游标只能指向自己的公开工单记录。"""
     require_role(user, "buyer")
     _write_lock(db)
     _owned_ticket(db, user, ticket_id)
     event = db.get(TicketEvent, event_id)
-    if event is None or event.ticket_id != ticket_id or event.kind == "station_report":
+    if event is None or event.ticket_id != ticket_id or event.kind not in PUBLIC_TICKET_EVENT_KINDS:
         raise HTTPException(404, "找不到对应的工单记录")
     cursor = db.get(TicketRead, ticket_id)
     if cursor is None:

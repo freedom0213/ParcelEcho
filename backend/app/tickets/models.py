@@ -3,6 +3,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+PUBLIC_TICKET_EVENT_KINDS = (
+    "submitted", "buyer_message", "started", "reply", "completed", "resolved", "closed",
+    "reopen_requested", "reopened", "reopen_rejected",
+)
+
 
 class Ticket(Base):
     """一笔由买家提交的物流核实工单。"""

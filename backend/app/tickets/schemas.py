@@ -106,6 +106,15 @@ class SupportMessage(TicketMessage):
     evidence_version: EvidenceVersion | None = None
 
 
+class VerificationNote(BaseModel):
+    """客服记录的核实对象、结果和可选的待跟进事项。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+    source: str = Field(min_length=1, max_length=100)
+    findings: str = Field(min_length=1, max_length=1000)
+    follow_up: str = Field(default="", max_length=500)
+
+
 class ReopenDecision(TicketMessage):
     approve: bool
 

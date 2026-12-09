@@ -643,6 +643,62 @@ def test_saved_investigation_selects_only_its_station_feedback(clients, monkeypa
     assert result.json()["report_id"] == latest_report and result.json()["reply_action"] == "complete"
 
 
+def test_internal_verification_notes_are_private_and_reused_in_drafts(clients, monkeypatch):
+    """核对内部记录的权限、买家可见边界及草稿使用的证据版本。"""
+    _, support, buyer = clients
+    ticket = buyer.post("/api/buyer/tickets", json={
+        "order_number": "PE-1002", "title": "核实签收", "issue_type": "签收核实", "text": "显示签收却没收到。",
+    }).json()
+    ticket_id = ticket["id"]
+    support_path, buyer_path = f"/api/support/tickets/{ticket_id}", f"/api/buyer/tickets/{ticket_id}"
+    endpoint = support_path + "/verification-notes"
+    note = {"source": "驿站值班人员", "findings": "驿站反馈包裹在指定货架。", "follow_up": "明天复核取件登记。"}
+    assert buyer.post(endpoint, json=note).status_code == 403
+    assert support.post(endpoint, json=note).status_code == 409
+    assert support.post(support_path + "/start").status_code == 200
+    current = support.get(support_path).json()
+    visible_before = {
+        path: buyer.get(path).json() for path in (
+            buyer_path, "/api/buyer/tickets", "/api/orders/PE-1002/tickets", "/api/buyer/ticket-notifications",
+        )
+    }
+    queue_before = support.get("/api/support/tickets").json()
+    assert support.post(endpoint, json={**note, "findings": " "}).status_code == 422
+    saved = support.post(endpoint, json=note)
+    assert saved.status_code == 200
+    updated = saved.json()
+    entry = updated["events"][-1]
+    assert entry["kind"] == "verification_note" and all(value in entry["text"] for value in note.values())
+    assert updated["status"] == "核实中" and updated["evidence_version"] != current["evidence_version"]
+    assert support.post(endpoint, json=note).json() == updated
+    assert support.get(support_path).json() == updated
+    assert support.get("/api/support/tickets").json() == queue_before
+    assert {path: buyer.get(path).json() for path in visible_before} == visible_before
+    assert buyer.post(buyer_path + "/read", json={"event_id": entry["id"]}).status_code == 404
+    stale = support.post(support_path + "/messages", json={
+        "action": "progress", "text": "这是旧稿。", "evidence_version": current["evidence_version"],
+    })
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "ticket_evidence_changed"
+
+    def invoke(messages):
+        """确认原始记录仅作为内部起草资料并保留相应输出约束。"""
+        assert "不引用内部人名" in messages[0][1]
+        payload = json.loads(messages[1][1])
+        assert payload["客服内部核实记录"] == [{"记录": entry["text"], "时间": entry["occurred_at"]}]
+        return SimpleNamespace(text='{"review":"仍需复核取件登记。","draft":"驿站反馈包裹仍在站内，我们会继续核实。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    draft = support.post(support_path + "/assistant", json={"message": "同步进展", "reply_action": "progress"})
+    assert draft.status_code == 200 and draft.json()["evidence_version"] == updated["evidence_version"]
+    public_reply = draft.json()["draft"]
+    assert support.post(support_path + "/messages", json={
+        "action": "progress", "text": public_reply, "evidence_version": updated["evidence_version"],
+    }).status_code == 200
+    view = buyer.get(buyer_path).json()
+    assert view["latest_reply"] == public_reply
+    assert all(event["kind"] != "verification_note" for event in view["events"])
+
+
 class FakeBuyerModel(BaseChatModel):
     observed: SkipValidation[dict]
 

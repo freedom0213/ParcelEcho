@@ -1,10 +1,10 @@
 from fastapi import APIRouter
 
-from app.auth.dependencies import CurrentAccount, Database
+from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
 from .schemas import (BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
                       PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
-                      TicketMessage, TicketNotification, TicketReadMark)
+                      TicketMessage, TicketNotification, TicketReadMark, VerificationNote)
 
 router = APIRouter(prefix="/api", tags=["人工核实"])
 
@@ -90,6 +90,12 @@ def publish_feedback(ticket_id: int, data: PublishFeedback, user: CurrentAccount
 @router.post("/support/tickets/{ticket_id}/messages", response_model=SupportTicket)
 def support_message(ticket_id: int, data: SupportMessage, user: CurrentAccount, db: Database):
     return service.support_message(db, user, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/verification-notes", response_model=SupportTicket)
+def add_verification_note(ticket_id: int, data: VerificationNote, user: SupportAccount, db: Database):
+    """保存客服内部核实材料，返回包含新记录的客服工单视图。"""
+    return service.add_verification_note(db, user, ticket_id, data)
 
 
 @router.post("/support/tickets/{ticket_id}/reopen", response_model=SupportTicket)

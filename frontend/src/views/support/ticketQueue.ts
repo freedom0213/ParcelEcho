@@ -1,5 +1,5 @@
 import { onMounted, ref, watch } from 'vue'
-import { api, type SupportTicket, type SupportTicketSummary } from '../../api/client'
+import { api, type SupportTicket, type SupportTicketSummary, type TicketEvent } from '../../api/client'
 
 export const ticketStatuses = [
   { label: '待核实', tone: 'amber' },
@@ -35,6 +35,10 @@ export function compareTickets(left: SupportTicketSummary, right: SupportTicketS
 
 export const updatedTicket = ref<SupportTicket>()
 
+export function isPublicTicketEvent(event: TicketEvent) {
+  return event.kind !== 'station_report' && event.kind !== 'verification_note'
+}
+
 export function useTicketQueue() {
   const tickets = ref<SupportTicketSummary[]>([])
   const loading = ref(false)
@@ -56,7 +60,7 @@ export function useTicketQueue() {
   onMounted(load)
   watch(updatedTicket, ticket => {
     if (!ticket) return
-    const latest = ticket.events.filter(event => event.kind !== 'station_report').at(-1)
+    const latest = ticket.events.filter(isPublicTicketEvent).at(-1)
     tickets.value = tickets.value.map(row => row.id === ticket.id ? {
       ...row, status: ticket.status, reopen_pending: ticket.reopen_pending,
       latest_event_kind: latest?.kind ?? null, latest_event_at: latest?.occurred_at ?? null,
