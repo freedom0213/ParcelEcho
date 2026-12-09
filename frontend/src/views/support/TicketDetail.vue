@@ -13,7 +13,11 @@ const emit = defineEmits<{ close: [] }>()
 const ticket = ref<SupportTicket>()
 const draft = ref('')
 const showVerification = ref(false)
-const verification = ref({ source: '', findings: '', follow_up: '' })
+const verificationSources = ['驿站', '快递公司／承运方', '商家／仓库']
+const verification = ref({ source: '', otherSource: '', findings: '', follow_up: '' })
+const verificationSource = computed(() => verification.value.source === 'other'
+  ? verification.value.otherSource.trim()
+  : verification.value.source)
 const draftEvidenceVersion = ref<string>()
 const reviewedDraftVersion = ref<string>()
 const evidenceConflict = ref(false)
@@ -215,6 +219,7 @@ function insertGenerated() {
 }
 async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification') {
   if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
+  if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
   pending.value = true
   error.value = ''
   const hadReadyReports = readyReports.value.length > 0
@@ -231,8 +236,12 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: draft.value.trim() })
       draft.value = ''
     } else if (action === 'verification') {
-      ticket.value = await api<SupportTicket>(path + '/verification-notes', verification.value)
-      verification.value = { source: '', findings: '', follow_up: '' }
+      ticket.value = await api<SupportTicket>(path + '/verification-notes', {
+        source: verificationSource.value,
+        findings: verification.value.findings,
+        follow_up: verification.value.follow_up,
+      })
+      verification.value = { source: '', otherSource: '', findings: '', follow_up: '' }
       showVerification.value = false
     } else {
       ticket.value = await api<SupportTicket>(path + (action ? '/start' : ''), action ? {} : undefined)
@@ -401,10 +410,19 @@ onMounted(() => request())
         </div>
         <form v-if="showVerification && ticket.status === '核实中'" id="verification-form" class="resource-fields"
           @submit.prevent="request('verification')">
-          <label>核实对象<input v-model="verification.source" maxlength="100" placeholder="例如，驿站或承运方" required :disabled="pending"></label>
+          <label>核实对象
+            <select v-model="verification.source" required :disabled="pending">
+              <option value="" disabled>请选择核实对象</option>
+              <option v-for="source in verificationSources" :key="source" :value="source">{{ source }}</option>
+              <option value="other">其他</option>
+            </select>
+          </label>
+          <label v-if="verification.source === 'other'">其他核实对象
+            <input v-model.trim="verification.otherSource" maxlength="100" placeholder="例如，小区物业" required :disabled="pending">
+          </label>
           <label>核实结果<textarea v-model="verification.findings" rows="3" maxlength="1000" required :disabled="pending" /></label>
           <label>待跟进（选填）<textarea v-model="verification.follow_up" rows="2" maxlength="500" :disabled="pending" /></label>
-          <Button type="submit" size="sm" :disabled="pending || !verification.source.trim() || !verification.findings.trim()">
+          <Button type="submit" size="sm" :disabled="pending || !verificationSource || !verification.findings.trim()">
             {{ pending ? '正在保存…' : '保存内部记录' }}
           </Button>
         </form>
