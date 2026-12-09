@@ -4,7 +4,7 @@
 
 ## 本机启动与验收
 
-客服端的单层布局、指标卡和图标基于 [TailAdmin Vue 免费版](https://github.com/TailAdmin/vue-tailwind-admin-dashboard/tree/a129ef53946f24eb69cd19bd1819bac869cc27de) 改造，工单和 AI 调查复用其表格、按钮及弹窗组件。原始 MIT 许可见 `frontend/public/licenses/tailadmin-vue.txt`。
+客服端使用双层导航和独立工单详情。部分图标、表格、按钮及弹窗继续沿用 [TailAdmin Vue 免费版](https://github.com/TailAdmin/vue-tailwind-admin-dashboard/tree/a129ef53946f24eb69cd19bd1819bac869cc27de) 的组件，原始 MIT 许可见 `frontend/public/licenses/tailadmin-vue.txt`。
 
 在 Windows PowerShell 中进入项目根目录并运行启动脚本。已验证的本机环境为 Python 3.13.9、Node.js 24.13.0 和 npm 11.6.2。
 
@@ -19,9 +19,18 @@ Set-Location -LiteralPath 'D:\Vibe-coding\E-commerce-multi-agent'
 |---|---|---|
 | buyer01（林禾） | ParcelDemo123 | 登录后进入买家首页，包含 PE-1001 至 PE-1005 五笔演示订单。 |
 | buyer02（周予） | ParcelDemo123 | 只有 PE-2001；直接打开 [PE-1001](http://127.0.0.1:8765/buyer/orders/PE-1001) 显示“订单不存在或不可见”。 |
-| support01（小舟） | ParcelDemo123 | 从客服入口登录后进入欢迎页，可直接打开工单管理，初始工单队列为空。 |
+| support01（小舟） | ParcelDemo123 | 以普通客服身份登录，默认进入工作台，可查看工单和已发布知识。 |
 
 买家登录页可点击演示账号按钮填入凭证，客服登录页手动输入账号和密码。刷新页面可保留登录，访问受保护页面时，未登录会回到对应入口。普通窗口和无痕窗口可分别登录不同账号。
+
+需要维护知识库、管理 Prompt 或查看全局 AI 调查时，从项目根目录在交互式终端另建管理员。首次登录需要更改临时密码。
+
+```powershell
+Push-Location backend
+try { & .\.venv\Scripts\python.exe -m app.auth.bootstrap_admin your-admin '管理员姓名' } finally { Pop-Location }
+```
+
+初始化只创建首位管理员，密码由终端隐藏输入，已有客服账号保留原权限。导入知识、Prompt 和通过全局入口查看追踪请使用管理员账号。
 
 运行后端回归测试（在项目根目录）：
 
@@ -71,7 +80,7 @@ try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 
 1. 用 `buyer01` 登录。打开 PE-1002，从「问问这笔订单」发送「显示签收了，但我没收到」。该运单有驿站待取件回执，答复应说明可前往领取。
 2. 用 `.\logistics.ps1 advance` 将 PE-1001 推到「驿站代收」。若从起点开始，需要推进两次。对 PE-1001 发送同一句话，答复应指出缺少入库记录，仍需人工核实。
-3. 用 `support01` 登录「AI 配置与调查」。输入订单号查看该订单的多次调查，或输入买家答复中的调查编号定位一次问答。留空展示最近 30 次。展开后可顺着主 Agent 发起、子 Agent 读签收扫描和补查、子 Agent 返回结论、主 Agent 生成答复查看。
+3. 用已初始化的管理员账号打开「AI 管理 → 调查记录」。按订单号或调查编号查找。普通客服可从关联工单查看买家调查的业务摘要。
 
 ## 第五阶段 · 验收人工核实工单
 

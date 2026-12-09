@@ -18,14 +18,17 @@ const route = useRoute()
     <Table class="support-data-table" aria-label="工单">
       <TableHeader class="border-y border-gray-100">
         <TableRow>
-          <TableCell v-for="column in ['工单号', '关联订单号', '状态', '最近公开进展', '操作']" :key="column" is-header scope="col">
+          <TableCell v-for="column in ['工单', '关联订单', '状态', '最近公开进展', '操作']" :key="column" is-header scope="col">
             {{ column }}
           </TableCell>
         </TableRow>
       </TableHeader>
       <TableBody class="divide-y divide-gray-100">
         <TableRow v-for="ticket in tickets" :key="ticket.id">
-          <TableCell is-header scope="row">#{{ ticket.id }}</TableCell>
+          <TableCell is-header scope="row">
+            <RouterLink class="staff-ticket-title" :to="{ path: '/manage/tickets/' + ticket.id, query: route.query }">{{ ticket.title }}</RouterLink>
+            <small class="staff-ticket-index">#{{ ticket.id }} · {{ ticket.issue_type }}</small>
+          </TableCell>
           <TableCell>{{ ticket.order_number }}</TableCell>
           <TableCell>
             <span class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
@@ -40,8 +43,8 @@ const route = useRoute()
             <span v-else>暂无进展</span>
           </TableCell>
           <TableCell>
-            <Button :as="RouterLink" variant="outline" size="xs" :to="{ path: route.path,
-              query: { ...route.query, ticket: ticket.id }, state: { ticketOverlay: true } }"
+            <Button :as="RouterLink" variant="outline" size="xs" :to="{ path: '/manage/tickets/' + ticket.id,
+              query: route.query }"
               :aria-label="'查看工单 #' + ticket.id">查看详情</Button>
           </TableCell>
         </TableRow>

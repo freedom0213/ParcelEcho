@@ -27,25 +27,36 @@ export const router = createRouter({
     { path: '/buyer/messages', component: () => import('./views/buyer/BuyerMessages.vue') },
     { path: '/buyer/me', component: InfoPage, props: { page: 'me' } },
     { path: '/buyer/about', component: InfoPage, props: { page: 'about' } },
-    { path: '/manage', redirect: '/manage/about' },
+    { path: '/manage', redirect: '/manage/home' },
     { path: '/manage/login', component: SupportLogin },
-    { path: '/manage/home', component: SupportHome },
-    { path: '/manage/about', component: SupportGuide, props: { page: 'about' } },
-    { path: '/manage/guide', component: SupportGuide, props: { page: 'guide' } },
-    { path: '/manage/tickets', component: Tickets },
-    { path: '/manage/tickets/:id', redirect: to => ({
-      path: '/manage/tickets', query: { ...to.query, ticket: to.params.id },
-    }) },
-    { path: '/manage/assistant', component: AssistantRuns },
-    { path: '/manage/model', component: () => import('./views/support/ModelInfo.vue') },
-    { path: '/manage/knowledge/documents', component: () => import('./views/support/KnowledgeDocuments.vue') },
-    { path: '/manage/knowledge/import', component: () => import('./views/support/KnowledgeImport.vue') },
-    { path: '/manage/knowledge/documents/:id', props: true, component: () => import('./views/support/KnowledgeVersions.vue') },
-    { path: '/manage/knowledge/documents/:id/import', props: true, component: () => import('./views/support/KnowledgeImport.vue') },
-    { path: '/manage/knowledge/documents/:id/versions/:version', props: true, component: () => import('./views/support/KnowledgeChunks.vue') },
-    { path: '/manage/knowledge/search', component: () => import('./views/support/KnowledgeSearch.vue') },
-    { path: '/manage/prompts', component: () => import('./views/support/PromptTemplates.vue') },
-    { path: '/manage/prompts/:scene', props: true, component: () => import('./views/support/PromptVersions.vue') },
+    { path: '/manage/password', component: SupportLogin, props: { changePassword: true } },
+    { path: '/manage/home', component: SupportHome, meta: { module: 'business', label: '工作台' } },
+    { path: '/manage/about', component: SupportGuide, props: { page: 'about' }, meta: { label: '客服端介绍' } },
+    { path: '/manage/guide', component: SupportGuide, props: { page: 'guide' }, meta: { label: '使用必看' } },
+    { path: '/manage/tickets', component: Tickets, meta: { module: 'business', label: '工单管理' } },
+    { path: '/manage/tickets/:id(\\d+)', props: true, component: () => import('./views/support/TicketDetail.vue'),
+      meta: { module: 'business', label: '工单详情', parent: '/manage/tickets' } },
+    { path: '/manage/assistant', component: AssistantRuns, meta: { module: 'ai', label: '调查记录', admin: true } },
+    { path: '/manage/model', component: () => import('./views/support/ModelInfo.vue'),
+      meta: { module: 'ai', label: '模型信息', admin: true } },
+    { path: '/manage/knowledge/documents', component: () => import('./views/support/KnowledgeDocuments.vue'),
+      meta: { module: 'knowledge', label: '知识文档' } },
+    { path: '/manage/knowledge/import', component: () => import('./views/support/KnowledgeImport.vue'),
+      meta: { module: 'knowledge', label: '导入文档', parent: '/manage/knowledge/documents', admin: true } },
+    { path: '/manage/knowledge/documents/:id', props: true, component: () => import('./views/support/KnowledgeVersions.vue'),
+      meta: { module: 'knowledge', label: '文档版本', parent: '/manage/knowledge/documents' } },
+    { path: '/manage/knowledge/documents/:id/import', props: true, component: () => import('./views/support/KnowledgeImport.vue'),
+      meta: { module: 'knowledge', label: '导入版本', parent: '/manage/knowledge/documents', admin: true } },
+    { path: '/manage/knowledge/documents/:id/versions/:version', props: true, component: () => import('./views/support/KnowledgeChunks.vue'),
+      meta: { module: 'knowledge', label: '文档片段', parent: '/manage/knowledge/documents' } },
+    { path: '/manage/knowledge/search', component: () => import('./views/support/KnowledgeSearch.vue'),
+      meta: { module: 'knowledge', label: '检索测试', admin: true } },
+    { path: '/manage/prompts', component: () => import('./views/support/PromptTemplates.vue'),
+      meta: { module: 'ai', label: 'Prompt 配置', admin: true } },
+    { path: '/manage/prompts/:scene', props: true, component: () => import('./views/support/PromptVersions.vue'),
+      meta: { module: 'ai', label: 'Prompt 版本', parent: '/manage/prompts', admin: true } },
+    { path: '/manage/forbidden', component: () => import('./views/support/SupportForbidden.vue'),
+      meta: { label: '访问受限' } },
     { path: '/:pathMatch(.*)*', redirect: '/login' },
   ],
 })
@@ -61,9 +72,16 @@ router.beforeEach(async to => {
   const support = to.path.startsWith('/manage/')
   const login = support ? '/manage/login' : '/login'
   if (!user) return to.path === login || login
-  const matchesRole = (user.role === 'support') === support
+  const matchesRole = (user.role !== 'buyer') === support
   if (to.path === login) return matchesRole ? home(user) : true
   if (!matchesRole) return home(user)
+  if (support && user.must_change_password && to.path !== '/manage/password') return '/manage/password'
+  if (to.meta.admin && !user.can_manage_configuration) return '/manage/forbidden'
+  if (['/manage/home', '/manage/tickets'].includes(to.path)
+    && typeof to.query.ticket === 'string' && /^[1-9]\d*$/.test(to.query.ticket)) {
+    const { ticket, ...query } = to.query
+    return { path: '/manage/tickets/' + ticket, query, replace: true }
+  }
   if (to.path === '/buyer/tickets' && typeof to.query.ticket === 'string' && /^[1-9]\d*$/.test(to.query.ticket)) {
     return { path: '/buyer/tickets/' + to.query.ticket, query: { order: to.query.order }, replace: true }
   }

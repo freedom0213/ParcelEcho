@@ -1,10 +1,16 @@
 from fastapi import APIRouter, Request, Response
 
 from . import service
-from .dependencies import CurrentAccount, Database
-from .schemas import AccountInfo, LoginInput, SessionInfo
+from .dependencies import Database, SessionAccount
+from .schemas import AccountInfo, LoginInput, PasswordChange, SessionInfo
 
 router = APIRouter(prefix="/api/auth", tags=["身份"])
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    """将新会话凭证放入同源 HttpOnly Cookie。"""
+    response.set_cookie(service.COOKIE_NAME, token, max_age=service.SESSION_SECONDS,
+                        httponly=True, samesite="strict", path="/")
 
 
 @router.post("/login", response_model=AccountInfo)
@@ -14,16 +20,24 @@ def login(data: LoginInput, request: Request, response: Response, db: Database):
         db, data.username, data.password, request.cookies.get(service.COOKIE_NAME),
         expected_role=data.expected_role,
     )
-    response.set_cookie(service.COOKIE_NAME, token, max_age=service.SESSION_SECONDS,
-                        httponly=True, samesite="strict", path="/")
+    _set_session_cookie(response, token)
     return user
 
 
 @router.get("/me", response_model=SessionInfo)
-def me(user: CurrentAccount):
+def me(user: SessionAccount):
     """刷新页面时恢复账号身份。"""
     return SessionInfo(**AccountInfo.model_validate(user).model_dump(),
-                       can_manage_configuration=user.role == "support")
+                       can_manage_configuration=user.role == "admin" and not user.must_change_password)
+
+
+@router.post("/password", response_model=AccountInfo)
+def change_password(data: PasswordChange, request: Request, response: Response, db: Database):
+    """完成后台本人换密并发放替换旧会话的新凭证。"""
+    user, token = service.change_staff_password(db, request.cookies.get(service.COOKIE_NAME),
+                                                 data.current_password, data.new_password)
+    _set_session_cookie(response, token)
+    return user
 
 
 @router.post("/logout", status_code=204)

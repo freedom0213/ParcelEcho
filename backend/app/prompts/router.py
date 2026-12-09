@@ -1,13 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 
-from app.auth.dependencies import Database, SupportAccount
+from app.auth.dependencies import Database, SupportAccount, admin_account
 from . import service
 from .preview import render_preview
 from .schemas import ActivationRequest, DraftRequest, DraftResult, PreviewRequest, PreviewResult, TemplateView, VersionView
 
-router = APIRouter(prefix="/api/support/prompts", tags=["Prompt 配置"])
+router = APIRouter(prefix="/api/support/prompts", tags=["Prompt 配置"], dependencies=[Depends(admin_account)])
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 

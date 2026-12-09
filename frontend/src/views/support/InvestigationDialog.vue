@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ticketTime } from '../../api/client'
-import { readInvestigations, retrievalStatus, toolLabel, type Run } from './investigations'
+import { api, ticketTime } from '../../api/client'
+import { retrievalStatus, toolLabel, type Run } from './investigations'
 import SupportDialog from './SupportDialog.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 
-const props = defineProps<{ record?: Run; number?: string; nested?: boolean }>()
+type ScopedRun = Omit<Run, 'context' | 'elapsed_ms' | 'steps'> & {
+  elapsed_ms?: number
+  context?: Run['context']
+  steps: Array<Pick<Run['steps'][number], 'tool' | 'status'> & Partial<Run['steps'][number]>>
+}
+const props = defineProps<{ record?: Run; ticketId?: string; nested?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const run = ref(props.record)
+const run = ref<ScopedRun | undefined>(props.record)
 const loading = ref(false)
 const error = ref('')
 
 async function load() {
-  if (!props.number || loading.value) return
+  if (!props.ticketId || loading.value) return
   loading.value = true
   error.value = ''
   try {
-    const result = await readInvestigations(props.number)
-    run.value = result.runs.find(record => record.number === props.number)
+    run.value = await api<ScopedRun>('/support/tickets/' + encodeURIComponent(props.ticketId) + '/source-investigation')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '调查记录读取失败'
   } finally {
@@ -30,7 +34,8 @@ onMounted(() => { if (!props.record) void load() })
 
 <template>
   <SupportDialog title="调查历史" :nested="nested"
-    :description="run && (run.order_number || '通用咨询') + ' · ' + ticketTime(run.started_at) + ' · ' + run.elapsed_ms + ' ms'"
+    :description="run && (run.order_number || '通用咨询') + ' · ' + ticketTime(run.started_at)
+      + (run.elapsed_ms === undefined ? '' : ' · ' + run.elapsed_ms + ' ms')"
     @close="emit('close')">
     <template #badge>
       <span v-if="run" class="ticket-badge" :data-tone="run.status === '完成' ? 'green' : 'amber'">{{ run.status }}</span>
@@ -51,12 +56,12 @@ onMounted(() => { if (!props.record) void load() })
         <li v-for="(step, index) in run.steps" :key="index"
           :class="{ delegated: step.agent === '物流调查子 Agent' }">
           <strong>{{ toolLabel(step.tool) }}</strong>
-          <small>{{ step.agent }} · {{ step.status }}<template v-if="step.elapsed_ms !== undefined"> · {{ step.elapsed_ms }} ms<template
+          <small><template v-if="step.agent">{{ step.agent }} · </template>{{ step.status }}<template v-if="step.elapsed_ms !== undefined"> · {{ step.elapsed_ms }} ms<template
             v-if="step.tool === 'investigate_signature'">（含子流程）</template></template></small>
           <p v-if="step.tool === 'investigate_signature' && step.status === '成功' && run.steps.some(s => s.agent === '物流调查子 Agent')">
             将签收争议交给物流调查子 Agent。
           </p>
-          <p v-else>{{ step.evidence }}</p>
+          <p v-else-if="step.evidence">{{ step.evidence }}</p>
         </li>
       </ol>
       <p v-else>该轮没有执行查询工具。</p>

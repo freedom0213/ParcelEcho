@@ -5,6 +5,7 @@ from sqlalchemy import Column, DateTime, MetaData, String, Table, inspect, selec
 from sqlalchemy.engine import Engine
 
 from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange, SupportInvestigationResult
+from app.auth.models import AccountAudit
 from app.knowledge.models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.logistics.models import ShippingNotificationRead
@@ -28,6 +29,7 @@ SHIPPING_NOTIFICATIONS_REVISION = "0008_shipping_notification_reads"
 SHIPPING_NOTIFICATION_TABLES = (ShippingNotificationRead.__table__,)
 SUPPORT_INVESTIGATION_REVISION = "0009_support_investigation_results"
 SUPPORT_INVESTIGATION_TABLES = (SupportInvestigationResult.__table__,)
+ACCOUNT_SECURITY_REVISION = "0010_account_security"
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
                    + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES)
 revisions = Table(
@@ -107,4 +109,14 @@ def initialize_schema(engine: Engine) -> None:
             Base.metadata.create_all(connection, tables=SUPPORT_INVESTIGATION_TABLES)
             connection.execute(revisions.insert().values(
                 revision=SUPPORT_INVESTIGATION_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if ACCOUNT_SECURITY_REVISION not in applied:
+            columns = {column["name"] for column in inspect(connection).get_columns("accounts")}
+            if "enabled" not in columns:
+                connection.exec_driver_sql("ALTER TABLE accounts ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT 1")
+            if "must_change_password" not in columns:
+                connection.exec_driver_sql("ALTER TABLE accounts ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT 0")
+            AccountAudit.__table__.create(connection, checkfirst=True)
+            connection.execute(revisions.insert().values(
+                revision=ACCOUNT_SECURITY_REVISION, applied_at=datetime.now(timezone.utc),
             ))

@@ -52,14 +52,18 @@ def read_upload(filename: str | None, file: BinaryIO) -> ImportedText:
     return ImportedText(path.name, source_format, content, digest, chunks)
 
 
-def list_documents(db: Session, offset: int, limit: int) -> list[KnowledgeDocument]:
-    statement = select(KnowledgeDocument).order_by(KnowledgeDocument.id.desc()).offset(offset).limit(limit)
-    return list(db.scalars(statement))
+def list_documents(db: Session, offset: int, limit: int, *, published_only: bool = False) -> list[KnowledgeDocument]:
+    """在分页前按调用者范围筛出可见知识文档。"""
+    statement = select(KnowledgeDocument)
+    if published_only:
+        statement = statement.where(KnowledgeDocument.active_version.is_not(None), KnowledgeDocument.archived_at.is_(None))
+    return list(db.scalars(statement.order_by(KnowledgeDocument.id.desc()).offset(offset).limit(limit)))
 
 
-def get_document(db: Session, document_id: int) -> KnowledgeDocument:
+def get_document(db: Session, document_id: int, *, published_only: bool = False) -> KnowledgeDocument:
+    """读取文档，并隔离普通客服不可见的未发布或下架内容。"""
     document = db.get(KnowledgeDocument, document_id)
-    if document is None:
+    if document is None or published_only and (document.active_version is None or document.archived_at is not None):
         raise HTTPException(404, "知识库文档不存在")
     return document
 

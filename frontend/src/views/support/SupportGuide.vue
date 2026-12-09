@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import { account } from '../../api/client'
 import LayoutGridIcon from '../../components/tailadmin/LayoutGridIcon.vue'
 import SparkIcon from '../../components/tailadmin/SparkIcon.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
@@ -12,10 +14,12 @@ import CardTitle from '../../components/tailadmin/ui/card/CardTitle.vue'
 
 defineProps<{ page: 'about' | 'guide' }>()
 
-const resources = [
+const resources = computed(() => [
   { title: '工作台', description: '查看待办和工单状态分布。', action: '打开工作台', to: '/manage/home', icon: LayoutGridIcon },
-  { title: 'AI 调查', description: '按单号查找执行记录和关联证据。', action: '查看 AI 调查', to: '/manage/assistant', icon: SparkIcon },
-]
+  ...(account.value?.can_manage_configuration
+    ? [{ title: 'AI 调查', description: '按单号查找执行记录和关联证据。', action: '查看 AI 调查', to: '/manage/assistant', icon: SparkIcon }]
+    : []),
+])
 
 const steps = [
   { title: '查看待办和最新反馈', description: '优先处理「买家已补充」和「待审核重开」的工单。打开详情，查看买家最新说明和公开处理进度。' },

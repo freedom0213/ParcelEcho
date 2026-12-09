@@ -1,6 +1,12 @@
 import { ref } from 'vue'
 
-export interface User { username: string; display_name: string; role: 'buyer' | 'support'; can_manage_configuration?: boolean }
+export interface User {
+  username: string
+  display_name: string
+  role: 'buyer' | 'support' | 'admin'
+  must_change_password?: boolean
+  can_manage_configuration?: boolean
+}
 export interface Order { number: string; product: string; ordered_on: string; total_cents: number; status: string; tracking_number?: string }
 export interface Detail extends Order { specification: string; quantity: number; carrier: string; tracking_number: string }
 export interface TrackingEvent {
@@ -30,6 +36,8 @@ export interface TrackingView {
 }
 export interface Ticket { id: number; order_number: string; status: string }
 export interface SupportTicketSummary extends Ticket {
+  title: string
+  issue_type: string
   reopen_pending: boolean
   latest_event_kind: string | null
   latest_event_at: string | null
@@ -67,6 +75,7 @@ export interface SupportTicket extends BuyerTicket {
   pending_follow_up_ids: number[]
   investigation_id: string | null
   question: string | null
+  tracking_number: string | null
   evidence: {
     运单号: string
     签收?: Pick<TrackingEvent, 'sequence' | 'status' | 'location' | 'occurred_at'>
@@ -104,5 +113,8 @@ export async function api<T>(path: string, body?: unknown, method = body === und
   return response.status === 204 ? undefined as T : response.json()
 }
 
-export function home(user: User) { return user.role === 'buyer' ? '/buyer/home' : '/manage/about' }
+export function home(user: User) {
+  if (user.role === 'buyer') return '/buyer/home'
+  return user.must_change_password ? '/manage/password' : '/manage/home'
+}
 export function money(cents: number) { return '¥' + (cents / 100).toFixed(2) }

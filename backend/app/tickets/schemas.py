@@ -62,6 +62,7 @@ class SupportTicket(BuyerTicket):
     reopen_pending: bool
     evidence_version: EvidenceVersion
     pending_follow_up_ids: list[int]
+    tracking_number: str | None
 
 
 class PublishFeedback(BaseModel):
@@ -98,6 +99,8 @@ class SupportTicketSummary(TicketSummary):
     latest_event_at: str | None
     latest_event_id: int | None
     pending_follow_up_count: int
+    title: str
+    issue_type: str
 
 
 SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']

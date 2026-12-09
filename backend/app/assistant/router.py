@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
-from app.auth.dependencies import CurrentAccount, Database, SupportAccount
+from app.auth.dependencies import AdminAccount, CurrentAccount, Database, SupportAccount
+from app.tickets.service import support_detail
+from .models import InvestigationRun
 from . import conversations
 from .schemas import (
     ChatReply, ChatRequest, ConversationDetail, ConversationMessage, ConversationStart, InvestigationNumber,
@@ -62,9 +64,22 @@ def order_message(number: str, data: ChatRequest, request: Request, user: Curren
 
 
 @router.get("/support/assistant")
-def ai_observability(user: CurrentAccount, db: Database, number: str | None = None) -> dict:
+def ai_observability(user: AdminAccount, db: Database, number: str | None = None) -> dict:
     """展示当前 AI 配置和实际执行的最近调查。"""
     return read_ai_observability(db, user, number)
+
+
+@router.get("/support/tickets/{ticket_id}/source-investigation")
+def source_investigation(ticket_id: int, user: SupportAccount, db: Database) -> dict:
+    """返回该工单所关联的买家调查摘要，不开放全局运行追踪。"""
+    ticket = support_detail(db, user, ticket_id)
+    run = db.get(InvestigationRun, ticket.investigation_id) if ticket.investigation_id else None
+    if run is None:
+        raise HTTPException(404, "当前工单没有可回看的来源调查")
+    allowed = {"query_tracking", "read_signature", "read_station_records", "read_delivery_proof"}
+    return {"number": run.number, "order_number": ticket.order_number, "started_at": run.started_at,
+            "status": run.status, "steps": [{"tool": step["tool"], "status": step["status"]}
+                                           for step in run.steps if step.get("tool") in allowed]}
 
 
 @router.post("/support/tickets/{ticket_id}/assistant", response_model=TicketAssistantReply)

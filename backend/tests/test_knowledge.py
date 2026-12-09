@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import sign_in_as_admin
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session
@@ -24,7 +25,9 @@ SEARCH = "/api/support/knowledge/search"
 MARKDOWN = "# 物流手册\n\n## 驿站代收\n\n问：显示代收后在哪里取？\n\n答：请先核对驿站名称。"
 
 
-def sign_in(client, username="support01"):
+def sign_in(client, username=None):
+    if username is None:
+        return sign_in_as_admin(client)
     response = client.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
     assert response.status_code == 200
 
@@ -143,7 +146,7 @@ def test_invalid_upload_does_not_create_document(client, filename, content, expe
     assert client.get(DOCUMENTS).json() == []
 
 
-def test_support_can_manage_documents_and_buyer_cannot(client):
+def test_admin_can_manage_documents_and_buyer_cannot(client):
     document = f"{DOCUMENTS}/{upload(client).json()['document']['id']}"
     assert client.get(f"{document}/versions/1/chunks").status_code == 200
     assert client.get("/api/auth/me").json()["can_manage_configuration"] is True
@@ -192,6 +195,9 @@ def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
         http.cookies.set(COOKIE_NAME, token)
         assert http.get("/api/auth/me").json()["username"] == "support01"
         assert http.get("/api/support/tickets").json()[0]["order_number"] == "PE-1001"
+
+    with TestClient(create_app(path)) as http:
+        sign_in_as_admin(http)
         version = upload(http)
         assert version.status_code == 201
         document = f"{DOCUMENTS}/{version.json()['document']['id']}"
@@ -203,7 +209,7 @@ def test_migrates_legacy_database_and_keeps_sessions_and_data(tmp_path):
         assert http.get(f"{document}/versions/1/chunks").json()["total"] == 1
         with http.app.state.sessions() as db:
             assert set(db.scalars(select(revisions.c.revision))) == {
-                KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
+                "0010_account_security", KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
                 SHIPPING_NOTIFICATIONS_REVISION, SUPPORT_INVESTIGATION_REVISION,
             }
@@ -316,7 +322,7 @@ def test_search_migration_backfills_existing_published_version(tmp_path):
         assert http.post(SEARCH, json={"query": "松林网点"}).json()["items"] == []
         with http.app.state.sessions() as db:
             assert set(db.scalars(select(revisions.c.revision))) == {
-                KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
+                "0010_account_security", KNOWLEDGE_REVISION, SEARCH_REVISION, PROMPT_REVISION, ASSISTANT_CONTEXT_REVISION,
                 BUYER_CONVERSATIONS_REVISION, BUYER_CONVERSATION_DELETE_REVISION, TICKET_WORKFLOW_REVISION,
                 SHIPPING_NOTIFICATIONS_REVISION, SUPPORT_INVESTIGATION_REVISION,
             }

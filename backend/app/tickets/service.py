@@ -81,11 +81,12 @@ def list_tickets(db: Session, user: Account) -> list[SupportTicketSummary]:
     pending = repository.tickets_awaiting_reopen(db)
     follow_ups = repository.verification_follow_up_counts(db)
     return [SupportTicketSummary(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
+                                 title=title or "包裹签收核实", issue_type=issue_type or "签收核实",
                                  reopen_pending=ticket.id in pending, latest_event_kind=kind,
                                  latest_event_at=occurred_at, latest_event_id=event_id,
                                  pending_follow_up_count=follow_ups.get(ticket.id, 0)
                                  if ticket.status not in {RESOLVED, CLOSED} else 0)
-            for ticket, kind, occurred_at, event_id in repository.list_tickets(db)]
+            for ticket, kind, occurred_at, event_id, title, issue_type in repository.list_tickets(db)]
 
 
 def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | None = None) -> BuyerTicket:
@@ -325,6 +326,7 @@ def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
     ticket = _ticket(db, ticket_id)
     handoff = repository.source_investigation(db, ticket.id)
     form = db.get(TicketForm, ticket.id)
+    order = db.get(Order, ticket.order_number)
     events = repository.ticket_events(db, ticket.id)
     question = handoff.question if handoff else next((event.text for event in events if event.kind == "buyer_message"), None)
     return SupportTicket(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
@@ -332,6 +334,7 @@ def support_detail(db: Session, user: Account, ticket_id: int) -> SupportTicket:
                          question=question, title=form.title if form else "包裹签收核实",
                          issue_type=form.issue_type if form else "签收核实", reopen_pending=_reopen_pending(events),
                          evidence=handoff.evidence if handoff else None,
+                         tracking_number=order.tracking_number if order else None,
                          evidence_version=evidence_version(db, ticket, events),
                          pending_follow_up_ids=[e.id for e in events if e.follow_up_pending]
                          if ticket.status not in {RESOLVED, CLOSED} else [],

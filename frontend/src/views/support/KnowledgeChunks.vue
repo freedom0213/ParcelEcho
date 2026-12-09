@@ -2,7 +2,7 @@
 import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
 import { nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { api } from '../../api/client'
+import { account, api } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import { documents, pageSize, useRequest, type Chunk, type KnowledgeDoc } from './knowledge'
 const props = defineProps<{ id: string; version: string }>()
@@ -37,7 +37,7 @@ function publish() {
     <KnowledgeBreadcrumbs current="预览切分" :document-id="id" />
     <header class="support-page-head"><div><h1>预览切分</h1><p v-if="doc">{{ doc.title }} · v{{ version }} · 共 {{ total }} 个片段</p></div>
       <div class="support-actions">
-        <Button v-if="doc && !doc.archived_at" :disabled="busy || doc.active_version === Number(version)" @click="publish">{{ doc.active_version === Number(version) ? '当前生效版本' : '发布此版本' }}</Button>
+        <Button v-if="account?.can_manage_configuration && doc && !doc.archived_at" :disabled="busy || doc.active_version === Number(version)" @click="publish">{{ doc.active_version === Number(version) ? '当前生效版本' : '发布此版本' }}</Button>
       </div>
     </header>
     <p v-if="error" role="alert" class="error">{{ error }} <Button variant="outline" @click="load(page)">刷新预览</Button></p>

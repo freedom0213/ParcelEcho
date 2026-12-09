@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
-import { api } from '../../api/client'
+import { account, api } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TableCell from '../../components/tailadmin/ui/table/TableCell.vue'
 import ResourceTable from './ResourceTable.vue'
@@ -10,10 +10,10 @@ const list = (offset: number, limit: number) => api<KnowledgeDoc[]>(documents + 
 <template>
   <article class="support-page">
     <header class="support-page-head"><h1>知识文档</h1>
-      <Button :as="RouterLink" to="/manage/knowledge/import">导入文档</Button>
+      <Button v-if="account?.can_manage_configuration" :as="RouterLink" to="/manage/knowledge/import">导入文档</Button>
     </header>
     <ResourceTable title="文档目录" :columns="['文档名称', '可见范围', '发布状态', '操作']" :load="list"
-      :row-key="row => row.id" empty="还没有知识文档。可导入 Markdown 或 TXT 文件。">
+      :row-key="row => row.id" :empty="account?.can_manage_configuration ? '还没有知识文档。可导入 Markdown 或 TXT 文件。' : '暂无已发布的知识文档。'">
       <template #default="{ row }">
         <TableCell is-header scope="row">{{ row.title }}</TableCell>
         <TableCell>{{ audienceName(row.audience) }}</TableCell>

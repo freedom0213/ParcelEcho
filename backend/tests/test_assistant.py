@@ -8,6 +8,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 
 from app.assistant import service
 from app.main import create_app
+from conftest import sign_in_as_admin
 from demo.seed import DEMO_PASSWORD
 from demo.tracking import apply_demo
 
@@ -196,6 +197,8 @@ def test_signature_dispute_traces_distinct_results(tmp_path, monkeypatch):
         assert client.get("/api/support/assistant").status_code == 403
 
         client.post("/api/auth/login", json={"username": "support01", "password": DEMO_PASSWORD})
+        assert client.get("/api/support/assistant").status_code == 403
+        sign_in_as_admin(client)
         overview = client.get("/api/support/assistant", params={"number": waiting["investigation_id"]}).json()
         assert overview["model"] == "deepseek-flash"
         assert [step["tool"] for step in overview["runs"][0]["steps"]] == [
@@ -246,6 +249,11 @@ def test_handoff_lifecycle(tmp_path, monkeypatch):
         assert support.get(buyer_detail).status_code == 403
         assert buyer.get(detail).status_code == 403
         assert support.get(detail).json()["question"] == question
+        related = detail + "/source-investigation"
+        assert buyer.get(related).status_code == 403
+        record = support.get(related).json()
+        assert record["number"] == checked["investigation_id"]
+        assert record["steps"] and all(set(step) == {"tool", "status"} for step in record["steps"])
         assert buyer.post(resolve).status_code == 409
         assert support.post(detail + "/start").json()["status"] == "核实中"
         for outcome, status in [("missing", "待买家补充"), ("found", "待买家确认")]:

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from conftest import sign_in_as_admin
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
@@ -95,7 +96,7 @@ def clients(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "model_key", lambda: "test-key")
     app = create_app(tmp_path / "assistant-knowledge.db")
     with TestClient(app) as support, TestClient(app) as buyer:
-        sign_in(support, "support01")
+        sign_in_as_admin(support)
         sign_in(buyer, "buyer01")
         yield app, support, buyer
 
@@ -841,7 +842,7 @@ def test_knowledge_failure_preserves_draft_generation_and_marks_trace(clients, m
 def test_context_migration_preserves_old_investigations(tmp_path):
     path = tmp_path / "before-context.db"
     with TestClient(create_app(path)) as app:
-        sign_in(app, "support01")
+        sign_in_as_admin(app)
         add_ticket(app.app)
         token = app.cookies.get(COOKIE_NAME)
         with app.app.state.sessions() as db:
@@ -859,7 +860,7 @@ def test_support_investigation_migration_preserves_legacy_runs(tmp_path):
     """旧库升级时保留原调查轨迹，并新增存放完整调查结果的表。"""
     path = tmp_path / "before-support-investigation.db"
     with TestClient(create_app(path)) as client:
-        sign_in(client, "support01")
+        sign_in_as_admin(client)
         ticket_id, _, _, _ = add_ticket(client.app)
         token = client.cookies.get(COOKIE_NAME)
         with client.app.state.sessions() as db:

@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TicketTable from './TicketTable.vue'
+import StaffLoading from './StaffLoading.vue'
 import { compareTickets, needsSupport, ticketStatuses, useTicketQueue } from './ticketQueue'
 
 const route = useRoute()
@@ -20,7 +21,8 @@ const matching = computed(() => {
     const matchesStatus = status.value === '待处理' ? needsSupport(ticket)
       : status.value === '待跟进' ? ticket.pending_follow_up_count > 0
       : !status.value || ticket.status === status.value
-    return matchesStatus && (!needle || String(ticket.id).includes(needle) || ticket.order_number.toLowerCase().includes(needle))
+    return matchesStatus && (!needle || String(ticket.id).includes(needle)
+      || ticket.order_number.toLowerCase().includes(needle) || ticket.title.toLowerCase().includes(needle))
   }).sort(compareTickets)
 })
 
@@ -44,7 +46,7 @@ onBeforeRouteLeave(() => {
 <template>
   <div class="support-page">
     <header class="support-page-head">
-      <h1>工单管理</h1>
+      <div><h1>工单管理</h1><p>查找工单、核对材料并推进处理。</p></div>
       <Button variant="outline" :disabled="loading" @click="load">刷新列表</Button>
     </header>
     <section class="support-card support-queue" aria-label="工单列表">
@@ -57,7 +59,7 @@ onBeforeRouteLeave(() => {
       </div>
       <div class="support-table-tools support-query-row">
         <form class="support-search" @submit.prevent="updateFilters(status, search)">
-          <input v-model="search" type="search" aria-label="工单号或订单号" placeholder="搜索工单号或订单号"
+          <input v-model="search" type="search" aria-label="工单号、订单号或标题" placeholder="搜索工单号、订单号或标题"
             @search="search === '' && updateFilters(status, '')">
           <Button type="submit" variant="outline">搜索</Button>
         </form>
@@ -65,7 +67,7 @@ onBeforeRouteLeave(() => {
           {{ matching.length }} / {{ tickets.length }} 张工单
         </p>
       </div>
-      <p v-if="loading" class="support-message" role="status">正在加载工单…</p>
+      <StaffLoading v-if="loading" label="正在加载工单…" />
       <p v-else-if="error" class="support-message error" role="alert">{{ error }}</p>
       <template v-else>
         <TicketTable v-if="matching.length" :tickets="matching" />

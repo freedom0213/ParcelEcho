@@ -7,12 +7,13 @@ from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, 
 
 
 def list_tickets(db: Session):
-    """每张工单附带最近一条公开进展。"""
+    """批量读取工单标题及每张工单最近一条公开进展。"""
     latest = (select(TicketEvent.id).where(TicketEvent.ticket_id == Ticket.id,
                                            TicketEvent.kind.in_(PUBLIC_TICKET_EVENT_KINDS))
               .order_by(TicketEvent.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
-    query = (select(Ticket, TicketEvent.kind, TicketEvent.occurred_at, TicketEvent.id)
-             .outerjoin(TicketEvent, TicketEvent.id == latest).order_by(Ticket.id.desc()))
+    query = (select(Ticket, TicketEvent.kind, TicketEvent.occurred_at, TicketEvent.id, TicketForm.title, TicketForm.issue_type)
+             .outerjoin(TicketEvent, TicketEvent.id == latest)
+             .outerjoin(TicketForm, TicketForm.ticket_id == Ticket.id).order_by(Ticket.id.desc()))
     return db.execute(query).all()
 
 

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from conftest import sign_in_as_admin
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -18,7 +19,9 @@ BUYER_SCENE = f"{PROMPTS}/buyer_logistics_reply"
 SUPPORT_SCENE = f"{PROMPTS}/support_ticket_draft"
 
 
-def sign_in(client, name="support01"):
+def sign_in(client, name=None):
+    if name is None:
+        return sign_in_as_admin(client)
     assert client.post("/api/auth/login", json={"username": name, "password": DEMO_PASSWORD}).status_code == 200
 
 

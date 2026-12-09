@@ -2,7 +2,7 @@
 import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api, ticketTime } from '../../api/client'
+import { account, api, ticketTime } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import TableCell from '../../components/tailadmin/ui/table/TableCell.vue'
 import ResourceTable from './ResourceTable.vue'
@@ -25,7 +25,7 @@ async function archive() {
     <KnowledgeBreadcrumbs current="版本与切分" />
     <header class="support-page-head"><div><h1>{{ doc?.title || '文档版本' }}</h1><p v-if="doc">{{ audienceName(doc.audience) }} · {{ doc.archived_at ? '已下架' : doc.active_version ? '生效版本 v' + doc.active_version : '尚未发布' }}</p></div>
       <div class="support-actions">
-        <template v-if="doc && !doc.archived_at"><Button variant="outline" @click="confirmArchive = true">下架文档</Button><Button :as="RouterLink" :to="library + '/' + id + '/import'">导入新版本</Button></template>
+        <template v-if="account?.can_manage_configuration && doc && !doc.archived_at"><Button variant="outline" @click="confirmArchive = true">下架文档</Button><Button :as="RouterLink" :to="library + '/' + id + '/import'">导入新版本</Button></template>
       </div>
     </header>
     <p v-if="error && !confirmArchive" class="error" role="alert">{{ error }} <Button variant="outline" @click="load">刷新</Button></p>
