@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
+import StaffSelect from './StaffSelect.vue'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
@@ -10,6 +11,10 @@ const props = defineProps<{ id?: string }>()
 const router = useRouter()
 const title = ref('')
 const audience = ref<Audience>('support_internal')
+const audienceOptions = [
+  { value: 'support_internal', label: '客服内部' },
+  { value: 'buyer_public', label: '买家公开' },
+] as const
 const file = ref<File>()
 const doc = ref<KnowledgeDoc>()
 const { busy, error, run } = useRequest()
@@ -43,7 +48,7 @@ function submit() {
         <label>源文件<input type="file" accept=".md,.txt" required @change="choose"><small>UTF-8 编码的 Markdown 或 TXT，最大 1 MiB。</small></label>
         <template v-if="!id">
           <label>文档名称<input v-model="title" required maxlength="160"></label>
-          <label>可见范围<select v-model="audience"><option value="support_internal">客服内部</option><option value="buyer_public">买家公开</option></select></label>
+          <StaffSelect v-model="audience" label="可见范围" :options="audienceOptions" />
         </template>
         <p v-else-if="doc">可见范围 · {{ audienceName(doc.audience) }}</p>
         <Button type="submit" :disabled="busy || !file || (!id && !title.trim())">{{ busy ? '正在导入…' : '导入并预览切分' }}</Button>

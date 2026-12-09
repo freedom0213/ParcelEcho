@@ -7,6 +7,8 @@ import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import StaffLoading from './StaffLoading.vue'
+import StaffSelect from './StaffSelect.vue'
+import TicketProgress from './TicketProgress.vue'
 import { useRequest, type Source } from './knowledge'
 
 const props = defineProps<{ id: string }>()
@@ -20,7 +22,12 @@ const activeSection = ref<(typeof sections)[number]['id']>('progress')
 const ticket = ref<SupportTicket>()
 const draft = ref('')
 const showVerification = ref(false)
-const verificationSources = ['驿站', '快递公司／承运方', '商家／仓库']
+const verificationSources = [
+  { value: '驿站', label: '驿站' },
+  { value: '快递公司／承运方', label: '快递公司／承运方' },
+  { value: '商家／仓库', label: '商家／仓库' },
+  { value: 'other', label: '其他' },
+]
 const verification = ref({ source: '', otherSource: '', findings: '', follow_up: '' })
 const followUpEditor = ref<{ noteId: number; text: string }>()
 const verificationSource = computed(() => verification.value.source === 'other'
@@ -47,6 +54,12 @@ const replyActions = {
   reply: '回复并请买家补充', progress: '同步进展，继续核实',
   complete: '提供处理结果，等待买家确认', close: '说明原因并关闭工单',
 }
+const replyActionOptions = (Object.keys(replyActions) as (keyof typeof replyActions)[])
+  .map(value => ({ value, label: replyActions[value] }))
+const reopenOptions = [
+  { value: 'approve', label: '批准重新开启' },
+  { value: 'reject', label: '拒绝申请' },
+] as const
 const instruction = ref('')
 interface DraftReply {
   draft: string; review: string | null; report_id: number | null; latest_event_id: number | null
@@ -96,6 +109,14 @@ const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'stat
 const readyReports = computed(() => reports.value.filter(report =>
   !ticket.value?.events.some(e => e.source_report_id === report.id),
 ))
+const reportOptions = computed(() => [
+  { value: 0, label: '直接回复' },
+  ...readyReports.value.map(report => ({ value: report.id, label: report.text })),
+])
+const reportChoice = computed({
+  get: () => selected.value ?? 0,
+  set: (value: number) => { selected.value = value || undefined },
+})
 const published = computed(() => ticket.value?.events.filter(isPublicTicketEvent) ?? [])
 const verificationNotes = computed(() => {
   const events = ticket.value?.events ?? []
@@ -365,24 +386,12 @@ onMounted(() => request())
       </section>
       <section class="support-card support-detail-card">
         <h2>买家可见的处理进度</h2>
-        <ol v-if="published.length" class="ticket-timeline">
-          <li v-for="event in published" :key="event.id">
-            <small>{{ event.kind === 'buyer_message' ? '买家留言 · ' : event.kind === 'reply' ? '客服回复 · ' : event.kind === 'reopen_requested' ? '申请重新开启 · ' : '' }}{{ ticketTime(event.occurred_at) }}</small><p class="ticket-reply">{{ event.text }}</p>
-          </li>
-        </ol>
-        <p v-else class="muted">暂无公开处理进度。</p>
+        <TicketProgress :events="published" />
         <form v-if="ticket.status === '核实中'" @submit.prevent="request('feedback')">
-          <label v-if="readyReports.length">依据的反馈
-            <select v-model="selected" :disabled="pending || generating">
-              <option :value="undefined">直接回复</option>
-              <option v-for="report in readyReports" :key="report.id" :value="report.id">{{ report.text }}</option>
-            </select>
-          </label>
-          <label v-if="!selected">处理方式
-            <select v-model="replyAction" :disabled="pending || generating">
-              <option v-for="(label, value) in replyActions" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </label>
+          <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
+            :options="reportOptions" :disabled="pending || generating" />
+          <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
+            :options="replyActionOptions" :disabled="pending || generating" />
           <p v-else class="muted">发布后将{{ replyMode }}。</p>
           <label for="support-reply">给买家的回复
             <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
@@ -401,11 +410,7 @@ onMounted(() => request())
         </form>
         <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
         <form v-else-if="ticket.reopen_pending" @submit.prevent="request('reopen')">
-          <label>重新开启审核
-            <select v-model="reopenDecision" :disabled="pending">
-              <option value="approve">批准重新开启</option><option value="reject">拒绝申请</option>
-            </select>
-          </label>
+          <StaffSelect v-model="reopenDecision" label="重新开启审核" :options="reopenOptions" :disabled="pending" />
           <label for="reopen-decision">审核说明
             <textarea id="reopen-decision" v-model="draft" maxlength="1500" rows="3" :disabled="pending"></textarea>
           </label>
@@ -536,13 +541,8 @@ onMounted(() => request())
         </div>
         <form v-if="showVerification && ticket.status === '核实中'" id="verification-form" class="resource-fields"
           @submit.prevent="request('verification')">
-          <label>核实对象
-            <select v-model="verification.source" required :disabled="pending">
-              <option value="" disabled>请选择核实对象</option>
-              <option v-for="source in verificationSources" :key="source" :value="source">{{ source }}</option>
-              <option value="other">其他</option>
-            </select>
-          </label>
+          <StaffSelect v-model="verification.source" label="核实对象" placeholder="请选择核实对象"
+            :options="verificationSources" required :disabled="pending" />
           <label v-if="verification.source === 'other'">其他核实对象
             <input v-model.trim="verification.otherSource" maxlength="100" placeholder="例如，小区物业" required :disabled="pending">
           </label>

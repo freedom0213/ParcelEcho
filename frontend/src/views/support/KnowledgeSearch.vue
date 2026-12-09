@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '../../api/client'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
+import StaffSelect from './StaffSelect.vue'
 import { audienceName, chunkLink, useRequest, type Audience, type Source } from './knowledge'
 const strategyNames = { fts5: 'SQLite 全文检索', substring: 'SQLite 短词匹配', vector: 'Milvus 向量检索', hybrid: 'SQLite + Milvus 混合检索' }
 interface Results {
@@ -12,6 +13,15 @@ interface Results {
 const query = ref('')
 const audience = ref<Audience>('support_internal')
 const mode = ref('hybrid')
+const audienceOptions = [
+  { value: 'support_internal', label: '全部客服可见资料' },
+  { value: 'buyer_public', label: '仅买家公开资料' },
+] as const
+const modeOptions = [
+  { value: 'hybrid', label: '混合检索' },
+  { value: 'keyword', label: '全文检索' },
+  { value: 'vector', label: '向量检索' },
+]
 const results = ref<Results>()
 const { busy, error, run } = useRequest()
 function search() {
@@ -26,8 +36,8 @@ function search() {
     <header class="support-page-head"><div><h1>检索测试</h1><p>比较同一问题在全文、向量和混合检索下的命中片段。</p></div></header>
     <section class="support-card"><form class="resource-search" @submit.prevent="search">
       <label>检索词<input v-model="query" type="search" placeholder="例如：驿站代收" required minlength="2" maxlength="160"></label>
-      <label>检索范围<select v-model="audience"><option value="support_internal">全部客服可见资料</option><option value="buyer_public">仅买家公开资料</option></select></label>
-      <label>检索方式<select v-model="mode"><option value="hybrid">混合检索</option><option value="keyword">全文检索</option><option value="vector">向量检索</option></select></label>
+      <StaffSelect v-model="audience" label="检索范围" :options="audienceOptions" />
+      <StaffSelect v-model="mode" label="检索方式" :options="modeOptions" />
       <Button type="submit" :disabled="busy || query.trim().length < 2">{{ busy ? '正在检索…' : '检索' }}</Button>
     </form>
     <p v-if="error" class="support-message error" role="alert">{{ error }}</p>
