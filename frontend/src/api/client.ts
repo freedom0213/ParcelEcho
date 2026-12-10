@@ -123,12 +123,30 @@ export interface BuyerTicketDetail extends BuyerTicketSummary {
   reopen_pending: boolean
 }
 export interface TicketNotification { ticket_id: number; event_id: number; kind: string; title: string; occurred_at: string; unread: boolean }
+export interface VerificationTask {
+  id: number
+  text: string
+  due_at: string | null
+  result: string | null
+  completed_at: string | null
+  completed_by: TicketStaff | null
+}
+
+export interface VerificationRecord {
+  note_id: number
+  recorded_by: TicketStaff
+  verified_at: string
+  reference: string
+  tasks: VerificationTask[]
+}
+
 export interface SupportTicket extends BuyerTicket, TicketAccess {
   title: string
   issue_type: string
   reopen_pending: boolean
   evidence_version: string
   pending_follow_up_ids: number[]
+  verification_records: VerificationRecord[]
   investigation_id: string | null
   question: string | null
   tracking_number: string | null

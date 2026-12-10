@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey
+from sqlalchemy import ForeignKey, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -84,6 +84,31 @@ class StaffReplyDraft(Base):
     editor_id: Mapped[str]
     edit_sequence: Mapped[int]
     updated_at: Mapped[str]
+
+
+class VerificationRecord(Base):
+    """给新增核实事件补充可信记录人、核实时间和可选材料来源。"""
+
+    __tablename__ = "ticket_verification_records"
+    __table_args__ = (UniqueConstraint("staff_id", "request_id"),)
+    note_id: Mapped[int] = mapped_column(ForeignKey("ticket_events.id"), primary_key=True)
+    staff_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    verified_at: Mapped[str]
+    reference: Mapped[str]
+    request_id: Mapped[str | None]
+
+
+class VerificationTask(Base):
+    """记录核实事项下可独立完成的待办，待办随所属工单负责人交接。"""
+
+    __tablename__ = "ticket_verification_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    note_id: Mapped[int] = mapped_column(ForeignKey("ticket_verification_records.note_id"))
+    text: Mapped[str]
+    due_at: Mapped[str | None]
+    result_event_id: Mapped[int | None] = mapped_column(ForeignKey("ticket_events.id"))
+    completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
 
 
 class TicketRead(Base):

@@ -144,14 +144,25 @@ def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
         }
         notes = [event for event in ticket.events if event.kind == "verification_note"]
         results = {event.source_report_id: event for event in ticket.events if event.kind == "verification_follow_up_result"}
+        records = {record.note_id: record for record in ticket.verification_records}
+        completed = {
+            note_id: [{"事项": task.text, "跟进结果": task.result, "跟进时间": task.completed_at}
+                      for task in record.tasks if task.completed_at is not None]
+            for note_id, record in records.items()
+        }
         if notes:
             # 最近完成的跟进结果可能属于较早的待办，也应供起草参考。
-            notes.sort(key=lambda note: results[note.id].id if note.id in results else note.id)
+            notes.sort(key=lambda note: max(
+                (results[note.id].occurred_at if note.id in results else note.occurred_at),
+                *(task["跟进时间"] for task in completed.get(note.id, [])),
+                note.occurred_at,
+            ))
             payload["客服内部核实记录"] = [
-                {"记录": event.text, "时间": event.occurred_at,
+                {"记录": event.text, "时间": records[event.id].verified_at if event.id in records else event.occurred_at,
                  **({"跟进状态": "已跟进"} if event.outcome == "follow_up_completed" else {}),
                  **({"跟进结果": results[event.id].text, "跟进时间": results[event.id].occurred_at}
-                    if event.id in results else {})}
+                    if event.id in results else {}),
+                 **({"已完成事项": completed[event.id]} if completed.get(event.id) else {})}
                 for event in notes[-5:]
             ]
         system_prompt = SYSTEM_PROMPT

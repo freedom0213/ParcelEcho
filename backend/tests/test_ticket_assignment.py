@@ -67,6 +67,25 @@ def test_claim_transfer_and_internal_access(tmp_path):
         note = {"source": "驿站", "findings": "独立的内部反馈", "follow_up": "确认登记"}
         saved = winner.post(path + "/verification-notes", json=note).json()
         note_id, = saved["pending_follow_up_ids"]
+        structured = {
+            "source": "承运方", "findings": "查到交接记录", "reference": "登记 A-12",
+            "verified_at": "2026-12-01T18:00:00+08:00", "request_id": "a" * 32,
+            "tasks": [{"text": "检查入库", "due_at": "2026-12-02T09:00:00+08:00"}, {"text": "复核签收"}],
+        }
+        saved = winner.post(path + "/verification-notes", json=structured).json()
+        record = saved["verification_records"][-1]
+        assert record["verified_at"] == "2026-12-01T10:00:00+00:00"
+        assert record["reference"] == "登记 A-12"
+        assert record["recorded_by"] == saved["assignee"]
+        task, remaining = record["tasks"]
+        assert task["due_at"] == "2026-12-02T01:00:00+00:00"
+        assert winner.post(path + "/verification-notes", json=structured).json() == saved
+        assert winner.post(path + "/verification-notes", json={**structured, "tasks": [{"text": " "}]}
+                           ).status_code == 422
+        row = next(row for row in winner.get("/api/support/tickets").json() if row["id"] == created["id"])
+        assert row["pending_follow_up_count"] == 3
+        complete = path + f"/verification-tasks/{task['id']}/complete"
+        assert buyer.post(complete, json={"text": "买家不能完成"}).status_code == 403
         before = buyer.get(public).json()
         other_name = loser.get("/api/auth/me").json()["display_name"]
         target = next(row["id"] for row in admin.get("/api/support/ticket-assignees").json()
@@ -78,14 +97,29 @@ def test_claim_transfer_and_internal_access(tmp_path):
         transferred = response.json()
         assert transferred["status"] == "核实中" and transferred["priority"] == "高"
         assert transferred["events"] == saved["events"]
+        assert transferred["verification_records"] == saved["verification_records"]
         assert transferred["pending_follow_up_ids"] == [note_id]
         assert [row["action"] for row in transferred["assignments"]] == ["transfer", "claim"]
         assert transferred["assignments"][0]["reason"] == payload["reason"]
         assert admin.post(path + "/assignment", json=payload).status_code == 409
         assert "独立的内部反馈" not in winner.get(path).text
+        assert winner.get(path).json()["verification_records"] == []
+        assert winner.post(complete, json={"text": "旧负责人不能完成"}).status_code == 403
         assert winner.post(path + "/messages", json={"action": "progress", "text": "旧负责人回复"}).status_code == 403
         assert winner.get(path + "/assistant/investigate").status_code == 403
         assert loser.post(path + f"/verification-notes/{note_id}/complete", json={"text": "已复核"}).is_success
+        before_completion = loser.get(path).json()
+        finished = loser.post(complete, json={"text": "入库单已核对"}).json()
+        completed_task, pending_task = finished["verification_records"][-1]["tasks"]
+        assert completed_task["result"] == "入库单已核对"
+        assert completed_task["completed_at"]
+        assert completed_task["completed_by"] == transferred["assignee"]
+        assert pending_task == remaining
+        assert finished["evidence_version"] != before_completion["evidence_version"]
+        assert loser.post(complete, json={"text": "入库单已核对"}).json() == finished
+        assert loser.post(complete, json={"text": "覆盖原结果"}).status_code == 409
+        row = next(row for row in loser.get("/api/support/tickets").json() if row["id"] == created["id"])
+        assert row["pending_follow_up_count"] == 1
         assert buyer.get(public).json() == before
 
 

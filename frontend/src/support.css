@@ -175,6 +175,9 @@ html:has(.mobile-menu-open) { overflow: hidden; }
 .ticket-reply { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ticket-timeline { padding-left: 22px; }
 .ticket-timeline li p { margin: 2px 0 12px; overflow-wrap: anywhere; }
+.ticket-follow-up-list { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
+.ticket-follow-up-list > li { display: grid; gap: 4px; justify-items: start; padding: 10px 12px; border: 1px solid #e4e7ec; border-radius: 8px; }
+.ticket-follow-up-list > li .ticket-reply { margin: 0; }
 .support-assistant { position: sticky; top: 18px; border-color: #dce2ec; }
 .support-assistant > header { background: #f3f6fb; border-bottom: 1px solid var(--line); }
 .support-assistant > header button { min-width: 34px; padding: 0; }

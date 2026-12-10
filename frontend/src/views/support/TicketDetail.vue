@@ -43,8 +43,27 @@ const verificationSources = [
   { value: '商家／仓库', label: '商家／仓库' },
   { value: 'other', label: '其他' },
 ]
-const verification = ref({ source: '', otherSource: '', findings: '', follow_up: '' })
-const followUpEditor = ref<{ noteId: number; text: string }>()
+function emptyVerification() {
+  return { source: '', otherSource: '', findings: '', verifiedAt: '', reference: '',
+    tasks: [] as { key: number; text: string; dueAt: string }[] }
+}
+const verification = ref(emptyVerification())
+let nextTaskKey = 0
+let verificationRequest: { payload: string; id: string } | undefined
+const followUpEditor = ref<{ noteId: number; taskId?: number; subject?: string; text: string }>()
+const followUpFilter = ref('all')
+const followUpFilters = [
+  { value: 'all', label: '全部记录' },
+  { value: 'pending', label: '未完成跟进' },
+  { value: 'due', label: '已到期跟进' },
+]
+function isDue(value: string | null) {
+  return value != null && Date.parse(value) <= Date.now()
+}
+
+function toTimestamp(value: string) {
+  return value ? new Date(value).toISOString() : null
+}
 const verificationSource = computed(() => verification.value.source === 'other'
   ? verification.value.otherSource.trim()
   : verification.value.source)
@@ -160,14 +179,25 @@ const reportChoice = computed({
 const published = computed(() => ticket.value?.events.filter(isPublicTicketEvent) ?? [])
 const verificationNotes = computed(() => {
   const events = ticket.value?.events ?? []
+  const records = new Map(ticket.value?.verification_records.map(record => [record.note_id, record]))
   const results = new Map<number, TicketEvent>()
   for (const event of events) {
     if (event.kind === 'verification_follow_up_result' && event.source_report_id != null) {
       results.set(event.source_report_id, event)
     }
   }
-  return events.filter(event => event.kind === 'verification_note').map(note => ({ note, result: results.get(note.id) }))
+  return events.filter(event => event.kind === 'verification_note').map(note => {
+    const record = records.get(note.id)
+    const tasks = (record?.tasks ?? []).filter(task => followUpFilter.value === 'all'
+      || (!task.completed_at && (followUpFilter.value === 'pending' || isDue(task.due_at))))
+    const legacyPending = ticket.value?.pending_follow_up_ids.includes(note.id)
+    return { note, record, result: results.get(note.id), tasks,
+      visible: followUpFilter.value === 'all' || tasks.length > 0
+        || (followUpFilter.value === 'pending' && legacyPending) }
+  }).filter(entry => entry.visible)
 })
+const canCompleteFollowUp = computed(() => ticket.value?.can_process
+  && !['已解决', '已关闭'].includes(ticket.value.status))
 const latestBuyerUpdate = computed(() => {
   const messages = published.value.filter(event => event.kind === 'buyer_message' || event.kind === 'reopen_requested')
   const latest = messages.at(-1)
@@ -386,17 +416,29 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: reopenText.value.trim() })
       reopenText.value = ''
     } else if (action === 'verification') {
-      ticket.value = await api<SupportTicket>(path + '/verification-notes', {
+      const payload = {
         source: verificationSource.value,
         findings: verification.value.findings,
-        follow_up: verification.value.follow_up,
+        verified_at: toTimestamp(verification.value.verifiedAt),
+        reference: verification.value.reference,
+        tasks: verification.value.tasks.map(task => ({ text: task.text, due_at: toTimestamp(task.dueAt) })),
+      }
+      const serialized = JSON.stringify(payload)
+      if (verificationRequest?.payload !== serialized) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16))
+        verificationRequest = { payload: serialized, id: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') }
+      }
+      ticket.value = await api<SupportTicket>(path + '/verification-notes', {
+        ...payload, request_id: verificationRequest.id,
       })
-      verification.value = { source: '', otherSource: '', findings: '', follow_up: '' }
+      verification.value = emptyVerification()
+      verificationRequest = undefined
       showVerification.value = false
     } else if (action === 'complete-follow-up') {
       const editor = followUpEditor.value
-      if (!editor || !editor.text.trim() || !ticket.value?.pending_follow_up_ids.includes(editor.noteId)) return
-      ticket.value = await api<SupportTicket>(path + '/verification-notes/' + editor.noteId + '/complete', {
+      if (!editor || !editor.text.trim() || !canCompleteFollowUp.value) return
+      const followUpPath = editor.taskId ? '/verification-tasks/' + editor.taskId : '/verification-notes/' + editor.noteId
+      ticket.value = await api<SupportTicket>(path + followUpPath + '/complete', {
         text: editor.text.trim(),
       })
       followUpEditor.value = undefined
@@ -447,6 +489,8 @@ watch(() => ticket.value?.can_process, allowed => {
   evidenceReview.value = undefined
   generated.value = undefined
   showVerification.value = false
+  verification.value = emptyVerification()
+  verificationRequest = undefined
   followUpEditor.value = undefined
   reopenText.value = ''
 })
@@ -713,22 +757,69 @@ onMounted(() => request())
             <input v-model.trim="verification.otherSource" maxlength="100" placeholder="例如，小区物业" required :disabled="pending">
           </label>
           <label>核实结果<textarea v-model="verification.findings" rows="3" maxlength="1000" required :disabled="pending" /></label>
-          <label>待跟进（选填）<textarea v-model="verification.follow_up" rows="2" maxlength="500" :disabled="pending" /></label>
-          <Button type="submit" size="sm" :disabled="pending || !verificationSource || !verification.findings.trim()">
+          <label>核实时间（留空使用保存时间）
+            <input v-model="verification.verifiedAt" type="datetime-local" :disabled="pending">
+          </label>
+          <label>材料来源（选填）
+            <input v-model.trim="verification.reference" maxlength="300" placeholder="例如，驿站入库登记编号" :disabled="pending">
+          </label>
+          <fieldset v-for="(task, index) in verification.tasks" :key="task.key" class="resource-fields">
+            <legend>跟进事项 {{ index + 1 }}</legend>
+            <label>跟进内容<textarea v-model.trim="task.text" rows="2" maxlength="500" required :disabled="pending" /></label>
+            <label>预计跟进时间（选填）<input v-model="task.dueAt" type="datetime-local" :disabled="pending"></label>
+            <Button type="button" variant="outline" size="xs" :disabled="pending"
+              @click="verification.tasks.splice(index, 1)">移除事项</Button>
+          </fieldset>
+          <Button type="button" variant="outline" size="sm" :disabled="pending || verification.tasks.length >= 10"
+            @click="verification.tasks.push({ key: nextTaskKey++, text: '', dueAt: '' })">添加跟进事项</Button>
+          <Button type="submit" size="sm" :disabled="pending || !verificationSource || !verification.findings.trim()
+            || verification.tasks.some(task => !task.text)">
             {{ pending ? '正在保存…' : '保存内部记录' }}
           </Button>
         </form>
-        <p v-if="!verificationNotes.length && !showVerification" class="muted">暂无内部核实记录。</p>
+        <StaffSelect v-if="ticket.events.some(event => event.kind === 'verification_note')" v-model="followUpFilter"
+          label="筛选内部记录" :options="followUpFilters" />
+        <p v-if="!verificationNotes.length && !showVerification" class="muted">
+          {{ followUpFilter === 'all' ? '暂无内部核实记录。' : '没有符合条件的跟进事项。' }}
+        </p>
         <ul v-if="verificationNotes.length" class="ticket-timeline" aria-live="polite">
-          <li v-for="{ note, result } in verificationNotes" :key="note.id">
-            <small>{{ ticketTime(note.occurred_at) }}</small><p class="ticket-reply">{{ note.text }}</p>
+          <li v-for="{ note, record, result, tasks } in verificationNotes" :key="note.id">
+            <small>
+              <template v-if="record">核实时间 {{ ticketTime(record.verified_at) }} · 记录人 {{ record.recorded_by.display_name }}</template>
+              <template v-else>保存时间 {{ ticketTime(note.occurred_at) }} · 历史记录未保存核实时间和记录人</template>
+            </small>
+            <p class="ticket-reply">{{ note.text }}</p>
+            <p v-if="record?.reference" class="ticket-reply">材料来源 · {{ record.reference }}</p>
             <small v-if="note.outcome === 'follow_up_completed'">已跟进</small>
             <div v-if="result">
               <small>跟进结果 · {{ ticketTime(result.occurred_at) }}</small>
               <p class="ticket-reply">{{ result.text }}</p>
             </div>
-            <form v-else-if="followUpEditor && followUpEditor.noteId === note.id" class="resource-fields"
+            <Button v-if="!followUpEditor && canCompleteFollowUp && ticket.pending_follow_up_ids.includes(note.id)"
+              type="button" variant="outline" size="xs" :disabled="pending"
+              @click="followUpEditor = { noteId: note.id, text: '' }">标记已跟进</Button>
+            <ul v-if="tasks.length" class="ticket-follow-up-list">
+              <li v-for="task in tasks" :key="task.id">
+                <p class="ticket-reply">{{ task.text }}</p>
+                <small v-if="task.due_at">预计跟进 {{ ticketTime(task.due_at) }}<template v-if="!task.completed_at && isDue(task.due_at)"> · 已到期</template></small>
+                <template v-if="task.completed_at">
+                  <small>已完成 · {{ ticketTime(task.completed_at) }}
+                    <template v-if="task.completed_by"> · {{ task.completed_by.display_name }}</template>
+                  </small>
+                  <p class="ticket-reply">跟进结果 · {{ task.result }}</p>
+                </template>
+                <template v-else>
+                  <small>待跟进 · 负责人 {{ ticket.assignee?.display_name ?? '待分配' }}</small>
+                  <Button v-if="!followUpEditor && canCompleteFollowUp" type="button" variant="outline" size="xs"
+                    :disabled="pending" @click="followUpEditor = { noteId: note.id, taskId: task.id, subject: task.text, text: '' }">
+                    标记已跟进
+                  </Button>
+                </template>
+              </li>
+            </ul>
+            <form v-if="followUpEditor && followUpEditor.noteId === note.id && canCompleteFollowUp" class="resource-fields"
               @submit.prevent="request('complete-follow-up')">
+              <p v-if="followUpEditor.subject" class="ticket-reply">{{ followUpEditor.subject }}</p>
               <label>跟进结果
                 <textarea v-model="followUpEditor.text" rows="3" maxlength="1500" required :disabled="pending"
                   placeholder="例如，承运方查到交接记录，包裹已转到另一驿站。" />
@@ -739,9 +830,6 @@ onMounted(() => request())
                   @click="followUpEditor = undefined">取消</Button>
               </div>
             </form>
-            <Button v-else-if="!followUpEditor && ticket.pending_follow_up_ids.includes(note.id)"
-              type="button" variant="outline" size="xs" :disabled="pending"
-              @click="followUpEditor = { noteId: note.id, text: '' }">标记已跟进</Button>
           </li>
         </ul>
       </section>

@@ -7,7 +7,7 @@ from app.assistant.models import AssistantRunContext, InvestigationRun, SupportI
 from app.auth.models import Account
 from app.orders.models import Order
 
-from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm
+from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm, VerificationTask
 from .schemas import TicketQueueQuery
 
 
@@ -19,11 +19,14 @@ def _ticket_facts():
     reopen = (select(event.kind).where(event.ticket_id == Ticket.id,
                                       event.kind.in_(("reopen_requested", "reopened", "reopen_rejected")))
               .order_by(event.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
-    follow_ups = (select(func.count()).select_from(event).where(
+    legacy_follow_ups = (select(func.count()).select_from(event).where(
         event.ticket_id == Ticket.id, event.kind == "verification_note",
         or_(event.outcome == "follow_up_pending",
             and_(event.outcome.is_(None), func.instr(event.text, "\n待跟进 · ") > 0)),
     ).correlate(Ticket).scalar_subquery())
+    task_follow_ups = select(func.count()).select_from(VerificationTask).where(
+        VerificationTask.ticket_id == Ticket.id, VerificationTask.result_event_id.is_(None),
+    ).correlate(Ticket).scalar_subquery()
     created = (select(event.occurred_at).where(event.ticket_id == Ticket.id, event.kind == "submitted")
                .order_by(event.id).limit(1).correlate(Ticket).scalar_subquery())
     public_reply = (select(event.occurred_at).where(event.ticket_id == Ticket.id, event.kind == "reply")
@@ -53,7 +56,8 @@ def _ticket_facts():
         func.coalesce(TicketForm.issue_type, "签收核实").label("issue_type"),
         TicketEvent.kind.label("latest_event_kind"), TicketEvent.occurred_at.label("latest_event_at"),
         TicketEvent.id.label("latest_event_id"), func.coalesce(reopen == "reopen_requested", False).label("reopen_pending"),
-        case((Ticket.status.in_(("已解决", "已关闭")), 0), else_=follow_ups).label("pending_follow_up_count"),
+        case((Ticket.status.in_(("已解决", "已关闭")), 0), else_=legacy_follow_ups + task_follow_ups)
+        .label("pending_follow_up_count"),
         case((TicketCase.ticket_id.is_not(None), "assistant"), (TicketForm.ticket_id.is_not(None), "buyer"),
              else_="legacy").label("source"),
         func.coalesce(recent_investigation, case((TicketCase.ticket_id.is_not(None), "recorded"),

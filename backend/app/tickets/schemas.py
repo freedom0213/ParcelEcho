@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 EvidenceVersion = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 DraftRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
@@ -116,6 +116,7 @@ class SupportTicket(BuyerTicket, TicketAccess):
     pending_follow_up_ids: list[int]
     tracking_number: str | None
     assignments: list[TicketAssignmentView]
+    verification_records: list["VerificationRecordView"]
 
 
 class PublishFeedback(BaseModel):
@@ -275,6 +276,46 @@ class VerificationNote(BaseModel):
     source: str = Field(min_length=1, max_length=100)
     findings: str = Field(min_length=1, max_length=1000)
     follow_up: str = Field(default="", max_length=500)
+    verified_at: AwareDatetime | None = None
+    reference: str = Field(default="", max_length=300)
+    request_id: DraftRevision | None = None
+    tasks: list["VerificationTaskInput"] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def check_task_format(self) -> "VerificationNote":
+        """避免新旧字段同时创建同一批待办。"""
+        if self.follow_up and self.tasks:
+            raise ValueError("旧式待跟进字段和多项待办不能同时填写。")
+        return self
+
+
+class VerificationTaskInput(BaseModel):
+    """一项人工待办的内容及可选的预计跟进时间。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=500)
+    due_at: AwareDatetime | None = None
+
+
+class VerificationTaskView(BaseModel):
+    """客服可见的一项跟进任务和独立完成结果。"""
+
+    id: int
+    text: str
+    due_at: str | None
+    result: str | None
+    completed_at: str | None
+    completed_by: TicketStaff | None
+
+
+class VerificationRecordView(BaseModel):
+    """新增核实记录的结构化信息，按原内部事件关联。"""
+
+    note_id: int
+    recorded_by: TicketStaff
+    verified_at: str
+    reference: str
+    tasks: list[VerificationTaskView]
 
 
 class VerificationFollowUpResult(TicketMessage):

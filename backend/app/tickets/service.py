@@ -14,12 +14,13 @@ from app.orders.service import order_detail
 from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
 from .models import (PUBLIC_TICKET_EVENT_KINDS, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
-                     TicketForm, TicketRead)
+                     TicketForm, TicketRead, VerificationRecord, VerificationTask)
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
                       RecentTicketAssignment, SaveStaffReplyDraft, StaffReplyDraftView, TicketAccess,
                       TicketAssignmentView, TicketNotification, TicketPriority,
-                      TicketQueuePage, TicketQueueQuery, TicketQueueRow, TicketStaff, TicketWorkbench, VerificationNote)
+                      TicketQueuePage, TicketQueueQuery, TicketQueueRow, TicketStaff, TicketWorkbench,
+                      VerificationNote, VerificationRecordView, VerificationTaskView)
 
 PENDING = "待核实"
 IN_PROGRESS = "核实中"
@@ -33,10 +34,13 @@ NOTIFICATIONS = {"reply": "客服已回复", "completed": "工单已处理完成
 
 
 def _append(db: Session, ticket: Ticket, kind: str, message: str, *,
-            outcome: str | None = None, report_id: int | None = None) -> None:
-    db.add(TicketEvent(ticket_id=ticket.id, kind=kind, text=message,
-                       occurred_at=datetime.now(timezone.utc).isoformat(), outcome=outcome,
-                       source_report_id=report_id))
+            outcome: str | None = None, report_id: int | None = None) -> TicketEvent:
+    """暂存工单事件，供同一事务关联其他记录。"""
+    event = TicketEvent(ticket_id=ticket.id, kind=kind, text=message,
+                        occurred_at=datetime.now(timezone.utc).isoformat(), outcome=outcome,
+                        source_report_id=report_id)
+    db.add(event)
+    return event
 
 
 def _ticket(db: Session, ticket_id: int) -> Ticket:
@@ -453,6 +457,15 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
     _require_assignee(user, ticket)
+    if data.request_id:
+        saved_ticket = db.scalar(select(TicketEvent.ticket_id).join(
+            VerificationRecord, VerificationRecord.note_id == TicketEvent.id,
+        ).where(VerificationRecord.staff_id == user.id, VerificationRecord.request_id == data.request_id))
+        if saved_ticket is not None:
+            if saved_ticket != ticket.id:
+                raise HTTPException(409, "该次提交已用于另一张工单。")
+            db.commit()
+            return support_detail(db, user, ticket_id, preview=True)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "工单进入核实中后才能添加内部核实记录。")
 
@@ -463,9 +476,21 @@ def add_verification_note(db: Session, user: Account, ticket_id: int, data: Veri
     # 连续重复提交同一条内容时沿用上一条记录，避免重复保存和失效草稿。
     outcome = "follow_up_pending" if data.follow_up else "no_follow_up"
     previous = events[-1] if events else None
-    if (not previous or previous.kind != "verification_note" or previous.text != message
+    structured = bool(data.request_id or data.verified_at or data.reference or data.tasks)
+    if (structured or not previous or previous.kind != "verification_note" or previous.text != message
             or previous.follow_up_pending != bool(data.follow_up)):
-        _append(db, ticket, "verification_note", message, outcome=outcome)
+        note = _append(db, ticket, "verification_note", message, outcome=outcome)
+        db.flush()
+        db.add(VerificationRecord(
+            note_id=note.id, staff_id=user.id, reference=data.reference, request_id=data.request_id,
+            verified_at=data.verified_at.astimezone(timezone.utc).isoformat()
+            if data.verified_at else note.occurred_at,
+        ))
+        db.flush()
+        db.add_all(VerificationTask(
+            ticket_id=ticket.id, note_id=note.id, text=item.text,
+            due_at=item.due_at.astimezone(timezone.utc).isoformat() if item.due_at else None,
+        ) for item in data.tasks)
     db.commit()
     return support_detail(db, user, ticket_id, preview=True)
 
@@ -494,6 +519,61 @@ def complete_verification_follow_up(db: Session, user: Account, ticket_id: int, 
         _append(db, ticket, "verification_follow_up_result", result, report_id=note.id)
     db.commit()
     return support_detail(db, user, ticket_id, preview=True)
+
+
+def complete_verification_task(db: Session, user: Account, ticket_id: int, task_id: int,
+                               result: str) -> SupportTicket:
+    """完成指定待办，保留实际结果及操作人，并允许同一结果重试。"""
+    require_role(user, "support")
+    _write_lock(db)
+    ticket = _ticket(db, ticket_id)
+    _require_assignee(user, ticket)
+    task = db.get(VerificationTask, task_id)
+    if task is None or task.ticket_id != ticket.id:
+        raise HTTPException(404, "找不到对应的跟进事项。")
+    if task.result_event_id is not None:
+        saved = db.get(TicketEvent, task.result_event_id)
+        if saved is None or saved.text != result:
+            raise HTTPException(409, "该事项已完成，请刷新工单查看结果。")
+    else:
+        if ticket.status in {RESOLVED, CLOSED}:
+            raise HTTPException(409, "已结束的工单无法提交跟进结果。")
+        # 每项结果有独立事件，使草稿复核感知每次新增的实际核实结果。
+        event = _append(db, ticket, "verification_task_result", result)
+        db.flush()
+        task.result_event_id = event.id
+        task.completed_by_id = user.id
+    db.commit()
+    return support_detail(db, user, ticket_id, preview=True)
+
+
+def _verification_records(db: Session, ticket: Ticket, events: list[TicketEvent]) -> list[VerificationRecordView]:
+    """按内部事件组装核实来源和各项待办的结果。"""
+    notes = {event.id for event in events if event.kind == "verification_note"}
+    if not notes:
+        return []
+    records = db.execute(select(VerificationRecord, Account)
+                         .join(Account, Account.id == VerificationRecord.staff_id)
+                         .join(TicketEvent, TicketEvent.id == VerificationRecord.note_id)
+                         .where(TicketEvent.ticket_id == ticket.id).order_by(VerificationRecord.note_id))
+    by_note = {record.note_id: VerificationRecordView(
+        note_id=record.note_id, recorded_by=TicketStaff.model_validate(staff),
+        verified_at=record.verified_at, reference=record.reference, tasks=[],
+    ) for record, staff in records}
+    if not by_note:
+        return []
+    event_by_id = {event.id: event for event in events}
+    tasks = db.execute(select(VerificationTask, Account)
+                       .outerjoin(Account, Account.id == VerificationTask.completed_by_id)
+                       .where(VerificationTask.ticket_id == ticket.id).order_by(VerificationTask.id))
+    for task, staff in tasks:
+        result = event_by_id.get(task.result_event_id)
+        by_note[task.note_id].tasks.append(VerificationTaskView(
+            id=task.id, text=task.text, due_at=task.due_at, result=result.text if result else None,
+            completed_at=result.occurred_at if result else None,
+            completed_by=TicketStaff.model_validate(staff) if staff else None,
+        ))
+    return list(by_note.values())
 
 
 def mark_read(db: Session, user: Account, ticket_id: int, event_id: int) -> None:
@@ -569,6 +649,7 @@ def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool 
                          if internal and ticket.status not in {RESOLVED, CLOSED} else [],
                          events=[TicketEventView.model_validate(e) for e in events] if internal else _public_events(events),
                          assignments=_assignment_history(db, ticket) if internal else [],
+                         verification_records=_verification_records(db, ticket, events) if internal else [],
                          **access.model_dump())
 
 
