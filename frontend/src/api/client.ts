@@ -142,6 +142,15 @@ export interface VerificationRecord {
   tasks: VerificationTask[]
 }
 
+export interface ReplyPublication {
+  event_id: number
+  published_by: TicketStaff
+  published_at: string
+  text: string
+  action: SupportReplyAction
+  status_after: string
+}
+
 export interface SupportTicket extends BuyerTicket, TicketAccess {
   title: string
   issue_type: string
@@ -149,6 +158,8 @@ export interface SupportTicket extends BuyerTicket, TicketAccess {
   evidence_version: string
   pending_follow_up_ids: number[]
   verification_records: VerificationRecord[]
+  reply_publications: ReplyPublication[]
+  publication_receipt: ReplyPublication | null
   investigation_id: string | null
   question: string | null
   tracking_number: string | null

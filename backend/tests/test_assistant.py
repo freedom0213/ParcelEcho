@@ -267,6 +267,8 @@ def test_handoff_lifecycle(tmp_path, monkeypatch):
             payload = {"report_id": report["id"], "text": f"客服发布 {outcome}", "expected_status": status}
             mismatch = support.post(detail + "/feedback", json={**payload, "expected_status": "核实中"})
             assert mismatch.status_code == 409 and mismatch.json()["detail"]["code"] == "reply_target_changed"
+            if outcome == "found":
+                payload["request_id"] = "f" * 32
             result = support.post(detail + "/feedback", json=payload).json()
             assert result["status"] == status
             assert support.post(detail + "/feedback", json=payload).json() == result
@@ -290,6 +292,12 @@ def test_handoff_lifecycle(tmp_path, monkeypatch):
         assert buyer.get(buyer_detail).json()["events"] == closed["events"]
         assert buyer.get(buyer_list).json()[0]["status"] == "已解决"
         assert support.get(detail).json()["status"] == "已解决"
+        retried = support.post(detail + "/feedback", json=payload).json()
+        assert retried["status"] == "已解决"
+        assert retried["publication_receipt"] == result["publication_receipt"]
+        assert retried["publication_receipt"]["status_after"] == "待买家确认"
+        assert len(retried["reply_publications"]) == 2
+        assert len([event for event in closed["events"] if event["kind"] == "reply"]) == 2
         assert buyer.get("/api/orders/PE-1001/tracking").json()["order"]["status"] == "待取件"
         investigation = buyer.post("/api/orders/PE-1001/messages", json={"message": question}).json()
         draft_url = f"/api/investigations/{investigation['investigation_id']}/ticket"

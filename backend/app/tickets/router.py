@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query, Response
 
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
-from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
+from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, DraftRevision, LegacyTicketConfirmation,
                       PublishFeedback, ReopenDecision, SaveStaffReplyDraft, StaffReplyDraftView,
                       SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
                       SetTicketPriority, TicketMessage, TicketNotification, TicketQueuePage, TicketQueueQuery,
@@ -144,7 +144,14 @@ def publish_feedback(ticket_id: int, data: PublishFeedback, user: CurrentAccount
 
 @router.post("/support/tickets/{ticket_id}/messages", response_model=SupportTicket)
 def support_message(ticket_id: int, data: SupportMessage, user: CurrentAccount, db: Database):
+    """发布客服公开回复或返回原请求的发布回执。"""
     return service.support_message(db, user, ticket_id, data)
+
+
+@router.get("/support/tickets/{ticket_id}/publication-receipts/{request_id}", response_model=SupportTicket)
+def read_publication_receipt(ticket_id: int, request_id: DraftRevision, user: SupportAccount, db: Database):
+    """查询当前客服曾发起的发布结果，无需重新提交正文。"""
+    return service.read_reply_publication(db, user, ticket_id, request_id)
 
 
 @router.post("/support/tickets/{ticket_id}/verification-notes", response_model=SupportTicket)

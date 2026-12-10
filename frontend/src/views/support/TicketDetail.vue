@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { DialogContent, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
-import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TicketPriority, type TicketStaff,
-  type SupportReplyAction, type TrackingEvent } from '../../api/client'
+import { account, api, ApiError, ticketTime, type ReplyPublication, type SupportTicket, type TicketEvent,
+  type TicketPriority, type TicketStaff, type SupportReplyAction, type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
@@ -111,6 +111,15 @@ const publishPreview = ref<{
 const followUpResolution = ref<'cancel' | 'explain' | ''>('')
 const followUpReason = ref('')
 const publishError = ref('')
+const publishAttempt = ref<{ id: string; endpoint: string; body: Record<string, unknown> }>()
+const publicationReceipt = ref<ReplyPublication>()
+const pendingPublicationId = ref<string>()
+const publicationLookupError = ref('')
+const publicationStorageKey = `parcel-echo:publication:${account.value?.username}:${props.id}`
+try {
+  const savedId = sessionStorage.getItem(publicationStorageKey)
+  if (savedId && /^[0-9a-f]{32}$/.test(savedId)) pendingPublicationId.value = savedId
+} catch { /* 仍可在当前页面重试。 */ }
 const canConfirmPublish = computed(() => publishPreview.value && !pending.value
   && (!publishPreview.value.followUps.length || Boolean(followUpResolution.value && followUpReason.value.trim())))
 const reopenOptions = [
@@ -454,6 +463,55 @@ function openPublishPreview() {
   publishError.value = ''
 }
 
+function rememberPublication(id?: string) {
+  pendingPublicationId.value = id
+  try {
+    // 只保存用于查询的标识，回复正文和内部说明由服务端保管。
+    if (id) sessionStorage.setItem(publicationStorageKey, id)
+    else sessionStorage.removeItem(publicationStorageKey)
+  } catch { /* 存储不可用时保留页面内的发布状态。 */ }
+}
+
+function showPublicationReceipt(result: SupportTicket) {
+  ticket.value = result
+  updatedTicket.value = result
+  if (result.publication_receipt) publicationReceipt.value = result.publication_receipt
+  rememberPublication()
+  publicationLookupError.value = ''
+}
+
+async function checkPublicationReceipt() {
+  const id = pendingPublicationId.value
+  if (!id || pending.value || !ticket.value?.can_process) return
+  pending.value = true
+  publicationLookupError.value = ''
+  try {
+    const result = await api<SupportTicket>(path + '/publication-receipts/' + id)
+    const sameDraft = replyStore.revision.value === id && !replyStore.dirty.value
+    showPublicationReceipt(result)
+    if (sameDraft) await replyStore.clearPublished()
+    notice.value = '已找回本次发布回执。'
+  } catch (cause) {
+    publicationLookupError.value = cause instanceof ApiError && cause.status === 404
+      ? '暂未查到回执。可再次查询，或从回复编辑区重新确认发布。'
+      : '暂时无法查询回执，请恢复连接后重试。'
+  } finally {
+    pending.value = false
+  }
+}
+
+function closePublishPreview() {
+  if (pending.value) return
+  publishPreview.value = undefined
+  publishAttempt.value = undefined
+}
+
+async function focusPublishedReply() {
+  activeSection.value = 'progress'
+  await nextTick()
+  document.getElementById('ticket-event-' + publicationReceipt.value?.event_id)?.focus()
+}
+
 async function showPendingFollowUps() {
   publishPreview.value = undefined
   followUpFilter.value = 'pending'
@@ -464,8 +522,8 @@ async function showPendingFollowUps() {
 }
 
 async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up') {
-  if (pending.value || (action === 'feedback' && (!draftReady.value || needsDraftReview.value
-    || unavailableDraftReport.value || draftSaveConflict.value || !canConfirmPublish.value))) return
+  if (pending.value || (action === 'feedback' && (!canConfirmPublish.value || (!publishAttempt.value
+    && (!draftReady.value || needsDraftReview.value || unavailableDraftReport.value || draftSaveConflict.value))))) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
   pending.value = true
   error.value = ''
@@ -476,18 +534,27 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       const preview = publishPreview.value
       if (!preview) return
       publishError.value = ''
-      if (!await replyStore.flush() || !replyStore.revision.value) {
-        publishPreview.value = undefined
-        return
+      if (!publishAttempt.value) {
+        if (!await replyStore.flush() || !replyStore.revision.value) {
+          publishPreview.value = undefined
+          return
+        }
+        const id = replyStore.revision.value
+        const data = { text: preview.text, evidence_version: preview.evidenceVersion, request_id: id,
+          draft_revision: id, expected_status: replyTargetStatus[preview.action] }
+        publishAttempt.value = {
+          id, endpoint: path + (preview.reportId ? '/feedback' : '/messages'),
+          body: preview.reportId ? { ...data, report_id: preview.reportId } : { ...data, action: preview.action,
+            follow_up_resolution: preview.followUps.length && followUpResolution.value
+              ? { action: followUpResolution.value, reason: followUpReason.value.trim() } : undefined },
+        }
+        rememberPublication(id)
       }
-      const data = { text: preview.text, evidence_version: preview.evidenceVersion,
-        draft_revision: replyStore.revision.value, expected_status: replyTargetStatus[preview.action] }
-      ticket.value = preview.reportId
-        ? await api<SupportTicket>(path + '/feedback', { ...data, report_id: preview.reportId })
-        : await api<SupportTicket>(path + '/messages', { ...data, action: preview.action,
-          follow_up_resolution: preview.followUps.length && followUpResolution.value
-            ? { action: followUpResolution.value, reason: followUpReason.value.trim() } : undefined,
-        })
+      // 重试复用已确认的原请求，服务端可能已发布并清除了该版本的草稿。
+      const result = await api<SupportTicket>(publishAttempt.value.endpoint, publishAttempt.value.body)
+      if (!result.publication_receipt) throw new Error('发布回执未返回。')
+      publishAttempt.value = undefined
+      showPublicationReceipt(result)
       publishPreview.value = undefined
       await replyStore.clearPublished()
     } else if (action === 'reopen') {
@@ -537,6 +604,14 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
     }
     return ticket.value
   } catch (cause) {
+    if (action === 'feedback' && publishAttempt.value) {
+      if (!(cause instanceof ApiError) || cause.status >= 500 || cause.status === 408 || cause.status === 401) {
+        publishError.value = '未收到发布回执。连接恢复后，可重试同一次发布。'
+        return
+      }
+      publishAttempt.value = undefined
+      if (cause.code !== 'publication_request_conflict') rememberPublication()
+    }
     if (action === 'feedback' && cause instanceof ApiError && cause.code === 'ticket_evidence_changed') {
       publishPreview.value = undefined
       evidenceConflict.value = true
@@ -552,7 +627,7 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
     } else if (action === 'feedback' && publishPreview.value) {
       publishError.value = cause instanceof Error ? cause.message : '发布失败，请重试。'
       if (cause instanceof ApiError && ['close_follow_ups_pending', 'reply_target_changed',
-        'ticket_assigned_elsewhere', 'ticket_unassigned'].includes(cause.code ?? '')) {
+        'ticket_assigned_elsewhere', 'ticket_unassigned', 'publication_request_conflict'].includes(cause.code ?? '')) {
         error.value = publishError.value
         publishPreview.value = undefined
         try {
@@ -577,6 +652,8 @@ watch(() => ticket.value?.can_process, allowed => {
   if (allowed) return
   assistantOpen.value = false
   publishPreview.value = undefined
+  publishAttempt.value = undefined
+  publicationReceipt.value = undefined
   investigationOpen.value = false
   evidenceReview.value = undefined
   generated.value = undefined
@@ -588,7 +665,7 @@ watch(() => ticket.value?.can_process, allowed => {
 })
 onMounted(() => {
   assistantMedia.addEventListener('change', resizeAssistant)
-  void request()
+  void request().then(() => checkPublicationReceipt())
 })
 onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssistant))
 </script>
@@ -617,6 +694,17 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
       </div>
     </header>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <section v-if="ticket?.can_process && pendingPublicationId && !publishPreview" class="support-card support-detail-card"
+      aria-label="待确认的发布">
+      <p>{{ publicationLookupError || '这次发布尚未收到回执。' }}</p>
+      <Button type="button" size="sm" variant="outline" :disabled="pending" @click="checkPublicationReceipt">查询发布回执</Button>
+    </section>
+    <section v-if="publicationReceipt" class="support-card support-detail-card" aria-labelledby="publication-receipt-title">
+      <h2 id="publication-receipt-title">发布回执</h2>
+      <p>发布人 {{ publicationReceipt.published_by.display_name }} · {{ ticketTime(publicationReceipt.published_at) }}
+        · 发布后状态 {{ publicationReceipt.status_after }}</p>
+      <Button type="button" variant="link" size="sm" @click="focusPublishedReply">查看这条回复</Button>
+    </section>
     <Transition name="staff-tab">
       <p v-if="notice" class="staff-notice" role="status">{{ notice }}</p>
     </Transition>
@@ -661,7 +749,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
       </section>
       <section class="support-card support-detail-card">
         <h2>买家可见的处理进度</h2>
-        <TicketProgress :events="published" />
+        <TicketProgress :events="published" :publications="ticket.reply_publications" />
         <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="openPublishPreview">
           <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
             :options="reportOptions" :disabled="pending || generating || !draftReady" />
@@ -1031,7 +1119,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
   <InvestigationDialog v-if="investigationOpen && ticket?.investigation_id" nested
     :ticket-id="id" @close="investigationOpen = false" />
   <SupportDialog v-if="publishPreview" :title="publishPreview.action === 'close' ? '确认关闭工单' : '确认发布回复'"
-    close-label="返回编辑" @close="!pending && (publishPreview = undefined)">
+    :close-label="publishAttempt ? '稍后查看' : '返回编辑'" @close="closePublishPreview">
     <div class="publish-preview">
       <p>发布后状态 <strong>{{ replyTargetStatus[publishPreview.action] }}</strong>
         <small v-if="publishPreview.currentStatus === replyTargetStatus[publishPreview.action]" class="muted">（保持当前状态）</small>
@@ -1047,11 +1135,11 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
           <li v-for="item in publishPreview.followUps" :key="item.key">{{ item.text }}</li>
         </ul>
         <div class="resource-fields">
-          <Button type="button" variant="outline" size="sm" :disabled="pending" @click="showPendingFollowUps">返回跟进并逐项完成</Button>
+          <Button type="button" variant="outline" size="sm" :disabled="pending || Boolean(publishAttempt)" @click="showPendingFollowUps">返回跟进并逐项完成</Button>
           <StaffSelect v-model="followUpResolution" label="剩余待办处理方式" placeholder="请选择处理方式"
-            :options="followUpResolutionOptions" :disabled="pending" />
+            :options="followUpResolutionOptions" :disabled="pending || Boolean(publishAttempt)" />
           <label v-if="followUpResolution">处理说明（仅客服可见）
-            <textarea v-model="followUpReason" rows="3" maxlength="1000" :disabled="pending"></textarea>
+            <textarea v-model="followUpReason" rows="3" maxlength="1000" :disabled="pending || Boolean(publishAttempt)"></textarea>
           </label>
         </div>
       </section>
@@ -1059,7 +1147,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
     </div>
     <template #actions>
       <Button type="button" :disabled="!canConfirmPublish" @click="request('feedback')">
-        {{ pending ? '正在提交…' : publishPreview.action === 'close' ? '确认发布并关闭' : '确认发布' }}
+        {{ pending ? '正在提交…' : publishAttempt ? '重试并查看回执' : publishPreview.action === 'close' ? '确认发布并关闭' : '确认发布' }}
       </Button>
     </template>
   </SupportDialog>

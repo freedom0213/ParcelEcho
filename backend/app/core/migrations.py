@@ -11,7 +11,8 @@ from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.logistics.models import ShippingNotificationRead
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
-from app.tickets.models import StaffReplyDraft, TicketAssignment, TicketForm, TicketRead, VerificationRecord, VerificationTask
+from app.tickets.models import (ReplyPublication, StaffReplyDraft, TicketAssignment, TicketForm, TicketRead,
+                                VerificationRecord, VerificationTask)
 from .database import Base
 
 KNOWLEDGE_REVISION = "0001_knowledge_documents"
@@ -33,10 +34,12 @@ ACCOUNT_SECURITY_REVISION = "0010_account_security"
 TICKET_ASSIGNMENT_REVISION = "0011_ticket_assignment"
 STAFF_REPLY_DRAFT_REVISION = "0012_staff_reply_drafts"
 VERIFICATION_TASK_REVISION = "0013_verification_tasks"
+REPLY_PUBLICATION_REVISION = "0014_reply_publications"
 VERIFICATION_TABLES = (VerificationRecord.__table__, VerificationTask.__table__)
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
                    + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES
-                   + (TicketAssignment.__table__, StaffReplyDraft.__table__) + VERIFICATION_TABLES)
+                   + (TicketAssignment.__table__, StaffReplyDraft.__table__, ReplyPublication.__table__)
+                   + VERIFICATION_TABLES)
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -145,4 +148,9 @@ def initialize_schema(engine: Engine) -> None:
             Base.metadata.create_all(connection, tables=VERIFICATION_TABLES)
             connection.execute(revisions.insert().values(
                 revision=VERIFICATION_TASK_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if REPLY_PUBLICATION_REVISION not in applied:
+            ReplyPublication.__table__.create(connection, checkfirst=True)
+            connection.execute(revisions.insert().values(
+                revision=REPLY_PUBLICATION_REVISION, applied_at=datetime.now(timezone.utc),
             ))

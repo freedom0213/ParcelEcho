@@ -171,6 +171,6 @@ export function useStaffReplyDraft(
     window.removeEventListener('pagehide', saveOnPageHide)
   })
 
-  return { ready, saving, loadError, saveError, conflict, revision, status, restore, flush,
+  return { ready, saving, loadError, saveError, conflict, dirty, revision, status, restore, flush,
     resolveConflict, showConflict, discardUnsaved, clearPublished }
 }

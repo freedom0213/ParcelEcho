@@ -86,6 +86,21 @@ class StaffReplyDraft(Base):
     updated_at: Mapped[str]
 
 
+class ReplyPublication(Base):
+    """保存公开回复的发布人、发布结果及安全重试所需的请求标识。"""
+
+    __tablename__ = "ticket_reply_publications"
+    __table_args__ = (UniqueConstraint("actor_id", "request_id"),)
+    event_id: Mapped[int] = mapped_column(ForeignKey("ticket_events.id"), primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    actor_display_name: Mapped[str]
+    action: Mapped[str]
+    status_after: Mapped[str]
+    request_id: Mapped[str | None]
+    request_hash: Mapped[str | None]
+
+
 class VerificationRecord(Base):
     """给新增核实事件补充可信记录人、核实时间和可选材料来源。"""
 

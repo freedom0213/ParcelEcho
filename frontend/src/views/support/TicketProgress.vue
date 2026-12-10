@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ticketTime, type TicketEvent } from '../../api/client'
+import { ticketTime, type TicketEvent, type ReplyPublication } from '../../api/client'
 
-const props = defineProps<{ events: TicketEvent[] }>()
+const props = defineProps<{ events: TicketEvent[]; publications?: ReplyPublication[] }>()
 const messageTypes = {
   buyer_message: { role: 'buyer', label: '买家留言' },
   reopen_requested: { role: 'buyer', label: '买家 · 申请重新开启' },
@@ -10,15 +10,18 @@ const messageTypes = {
   reopened: { role: 'support', label: '客服 · 批准重新开启' },
   reopen_rejected: { role: 'support', label: '客服 · 拒绝重新开启' },
 } satisfies Record<string, { role: string; label: string }>
+const publicationsByEvent = computed(() => new Map(props.publications?.map(entry => [entry.event_id, entry])))
 const progress = computed(() => props.events.map(event => ({
   event,
+  publication: publicationsByEvent.value.get(event.id),
   ...(messageTypes[event.kind as keyof typeof messageTypes] ?? { role: 'system', label: '系统事件' }),
 })))
 </script>
 
 <template>
   <ol v-if="progress.length" class="public-progress" role="list">
-    <li v-for="{ event, role, label } in progress" :key="event.id" class="public-progress-item" :data-role="role">
+    <li v-for="{ event, role, label, publication } in progress" :key="event.id"
+      :id="'ticket-event-' + event.id" class="public-progress-item" :data-role="role" tabindex="-1">
       <span class="public-progress-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path v-if="role === 'buyer'" d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h5" />
@@ -28,7 +31,7 @@ const progress = computed(() => props.events.map(event => ({
       </span>
       <div class="public-progress-content">
         <div class="public-progress-header">
-          <strong>{{ label }}</strong>
+          <strong>{{ label }}<template v-if="publication"> · {{ publication.published_by.display_name }}</template></strong>
           <time :datetime="event.occurred_at">{{ ticketTime(event.occurred_at) }}</time>
         </div>
         <p>{{ event.text }}</p>

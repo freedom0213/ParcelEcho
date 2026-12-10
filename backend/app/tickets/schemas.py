@@ -118,6 +118,19 @@ class SupportTicket(BuyerTicket, TicketAccess):
     tracking_number: str | None
     assignments: list[TicketAssignmentView]
     verification_records: list["VerificationRecordView"]
+    reply_publications: list["ReplyPublicationView"]
+    publication_receipt: "ReplyPublicationView | None" = None
+
+
+class ReplyPublicationView(BaseModel):
+    """提供某次发布的原始结果和操作人，仅供授权客服查阅。"""
+
+    event_id: int
+    published_by: TicketStaff
+    published_at: str
+    text: str
+    action: SupportReplyAction
+    status_after: ReplyTargetStatus
 
 
 class PublishFeedback(BaseModel):
@@ -128,6 +141,7 @@ class PublishFeedback(BaseModel):
     evidence_version: EvidenceVersion | None = None
     draft_revision: DraftRevision | None = None
     expected_status: ReplyTargetStatus | None = None
+    request_id: DraftRevision | None = None
 
 
 class TicketMessage(BaseModel):
@@ -279,6 +293,7 @@ class SupportMessage(TicketMessage):
     draft_revision: DraftRevision | None = None
     expected_status: ReplyTargetStatus | None = None
     follow_up_resolution: CloseFollowUpResolution | None = None
+    request_id: DraftRevision | None = None
 
     @model_validator(mode="after")
     def check_follow_up_resolution(self) -> "SupportMessage":

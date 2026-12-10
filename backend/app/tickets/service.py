@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timezone
+from hashlib import sha256
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -13,11 +15,12 @@ from app.orders.models import Order
 from app.orders.service import order_detail
 from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
-from .models import (PUBLIC_TICKET_EVENT_KINDS, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
+from .models import (PUBLIC_TICKET_EVENT_KINDS, ReplyPublication, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
                      TicketForm, TicketRead, VerificationRecord, VerificationTask)
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CloseFollowUpResolution,
                       CreateTicket, PublishFeedback,
-                      ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
+                      ReopenDecision, ReplyPublicationView, SupportMessage, SupportReplyAction, SupportTicket,
+                      SupportTicketSummary, TicketDraft, TicketEventView,
                       RecentTicketAssignment, SaveStaffReplyDraft, StaffReplyDraftView, TicketAccess,
                       TicketAssignmentView, TicketNotification, TicketPriority,
                       TicketQueuePage, TicketQueueQuery, TicketQueueRow, TicketStaff, TicketWorkbench,
@@ -164,6 +167,79 @@ def _clear_published_draft(draft: StaffReplyDraft | None) -> None:
         draft.text, draft.reply_action, draft.report_id = "", "reply", None
         draft.revision, draft.editor_id, draft.edit_sequence = uuid4().hex, uuid4().hex, 0
         draft.updated_at = datetime.now(timezone.utc).isoformat()
+
+
+def _publication_hash(data: SupportMessage | PublishFeedback) -> str:
+    """绑定本次发布的正文、操作、证据版本及所有确认选项。"""
+    payload = data.model_dump(mode="json", exclude={"request_id"})
+    return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def _publication_view(record: ReplyPublication, event: TicketEvent) -> ReplyPublicationView:
+    """从原回复事件和内部发布记录构造不可变的回执。"""
+    return ReplyPublicationView(
+        event_id=event.id, published_by=TicketStaff(id=record.actor_id, display_name=record.actor_display_name),
+        published_at=event.occurred_at, text=event.text, action=record.action, status_after=record.status_after,
+    )
+
+
+def _find_reply_publication(db: Session, user: Account, request_id: str) -> ReplyPublication | None:
+    """仅在发起人自己的请求范围内查找回执。"""
+    return db.scalar(select(ReplyPublication).where(
+        ReplyPublication.actor_id == user.id, ReplyPublication.request_id == request_id,
+    ))
+
+
+def _publication_result(db: Session, user: Account, ticket_id: int,
+                        receipt: ReplyPublicationView | None) -> SupportTicket:
+    """把本次发布回执附在当前工单视图，分别呈现原结果和最新状态。"""
+    detail = support_detail(db, user, ticket_id, preview=True)
+    detail.publication_receipt = receipt
+    return detail
+
+
+def _replay_publication(db: Session, user: Account, ticket: Ticket,
+                        data: SupportMessage | PublishFeedback) -> SupportTicket | None:
+    """在校验当前状态和草稿之前识别已提交的原请求。"""
+    if data.request_id is None:
+        return None
+    record = _find_reply_publication(db, user, data.request_id)
+    if record is None:
+        return None
+    if record.ticket_id != ticket.id or record.request_hash != _publication_hash(data):
+        raise HTTPException(409, {"code": "publication_request_conflict",
+                                  "message": "该发布请求已有回执，请先查询原发布结果。"})
+    receipt = _publication_view(record, db.get_one(TicketEvent, record.event_id))
+    db.commit()
+    return _publication_result(db, user, ticket.id, receipt)
+
+
+def _commit_publication(db: Session, user: Account, ticket: Ticket, event: TicketEvent,
+                        action: SupportReplyAction, draft: StaffReplyDraft | None,
+                        data: SupportMessage | PublishFeedback) -> SupportTicket:
+    """同一事务提交公开回复、发布审计和草稿清理。"""
+    db.flush()
+    record = ReplyPublication(
+        event_id=event.id, ticket_id=ticket.id, actor_id=user.id, actor_display_name=user.display_name,
+        action=action, status_after=ticket.status, request_id=data.request_id,
+        request_hash=_publication_hash(data) if data.request_id else None,
+    )
+    db.add(record)
+    receipt = _publication_view(record, event) if data.request_id else None
+    _clear_published_draft(draft)
+    db.commit()
+    return _publication_result(db, user, ticket.id, receipt)
+
+
+def read_reply_publication(db: Session, user: Account, ticket_id: int, request_id: str) -> SupportTicket:
+    """让当前有工单权限的发起人重新读取原发布回执。"""
+    require_role(user, "support")
+    _require_assignee(user, _ticket(db, ticket_id))
+    record = _find_reply_publication(db, user, request_id)
+    if record is None or record.ticket_id != ticket_id:
+        raise HTTPException(404, "暂未查到这次发布的回执。")
+    receipt = _publication_view(record, db.get_one(TicketEvent, record.event_id))
+    return _publication_result(db, user, ticket_id, receipt)
 
 
 def _eligible_for_assignment(db: Session, ticket: Ticket) -> None:
@@ -462,6 +538,9 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
     _require_assignee(user, ticket)
+    replay = _replay_publication(db, user, ticket, data)
+    if replay is not None:
+        return replay
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
     target = REPLY_TARGET_STATUS[data.action]
@@ -469,7 +548,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     with_evidence = data.action in {"progress", "close"} or data.evidence_version or data.draft_revision
     events = repository.ticket_events(db, ticket.id) if with_evidence else []
     draft = _validated_reply_draft(db, user, ticket, data, events)
-    if data.action == "progress":
+    if data.action == "progress" and data.request_id is None:
         latest = next((event for event in reversed(events) if event.kind in PUBLIC_TICKET_EVENT_KINDS), None)
         if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
             _clear_published_draft(draft)
@@ -480,13 +559,11 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     if data.action == "close":
         _resolve_follow_ups_on_close(db, ticket, user, events, data.follow_up_resolution)
     ticket.status = target
-    _append(db, ticket, "reply", data.text, outcome=data.action)
+    event = _append(db, ticket, "reply", data.text, outcome=data.action)
     if data.action in {"complete", "close"}:
         _append(db, ticket, "completed" if data.action == "complete" else "closed",
                 "客服已提交处理结果，等待买家确认。" if data.action == "complete" else "客服已关闭工单。")
-    _clear_published_draft(draft)
-    db.commit()
-    return support_detail(db, user, ticket_id, preview=True)
+    return _commit_publication(db, user, ticket, event, data.action, draft, data)
 
 
 def add_verification_note(db: Session, user: Account, ticket_id: int, data: VerificationNote) -> SupportTicket:
@@ -679,6 +756,10 @@ def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool 
     access = _ticket_access(user, ticket, db.get(Account, ticket.assignee_id) if ticket.assignee_id else None,
                             reopen_pending)
     internal = access.can_process or user.role == "admin"
+    publications = db.execute(select(ReplyPublication, TicketEvent)
+                              .join(TicketEvent, TicketEvent.id == ReplyPublication.event_id)
+                              .where(ReplyPublication.ticket_id == ticket.id)
+                              .order_by(ReplyPublication.event_id)) if internal else []
     question = handoff.question if handoff else next((event.text for event in events if event.kind == "buyer_message"), None)
     return SupportTicket(id=ticket.id, order_number=ticket.order_number, status=ticket.status,
                          investigation_id=handoff.number if handoff and internal else None,
@@ -692,6 +773,7 @@ def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool 
                          events=[TicketEventView.model_validate(e) for e in events] if internal else _public_events(events),
                          assignments=_assignment_history(db, ticket) if internal else [],
                          verification_records=_verification_records(db, ticket, events) if internal else [],
+                         reply_publications=[_publication_view(record, event) for record, event in publications],
                          **access.model_dump())
 
 
@@ -737,10 +819,13 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     _write_lock(db)
     ticket = _ticket(db, ticket_id)
     _require_assignee(user, ticket)
+    replay = _replay_publication(db, user, ticket, data)
+    if replay is not None:
+        return replay
     events = repository.ticket_events(db, ticket.id)
     draft = _validated_reply_draft(db, user, ticket, data, events)
     if any(e.source_report_id == data.report_id for e in events):
-        if draft is not None:
+        if draft is not None or data.request_id is not None:
             raise HTTPException(409, "这条驿站反馈已发布，请重新选择回复依据。")
         db.commit()
         return support_detail(db, user, ticket_id, preview=True)
@@ -750,12 +835,11 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
         raise HTTPException(409, "请先选择本工单的核实反馈并填写回复")
     if draft is None and data.evidence_version:
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
-    target = WAITING_BUYER if report.outcome == "found" else WAITING_MESSAGE
+    action = "complete" if report.outcome == "found" else "reply"
+    target = REPLY_TARGET_STATUS[action]
     _require_reply_target(data.expected_status, target)
     ticket.status = target
-    _append(db, ticket, "reply", message, outcome=report.outcome, report_id=report.id)
+    event = _append(db, ticket, "reply", message, outcome=report.outcome, report_id=report.id)
     if report.outcome == "found":
         _append(db, ticket, "completed", "客服已提交核实结果，等待买家确认。")
-    _clear_published_draft(draft)
-    db.commit()
-    return support_detail(db, user, ticket_id, preview=True)
+    return _commit_publication(db, user, ticket, event, action, draft, data)

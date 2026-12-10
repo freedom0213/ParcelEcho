@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -64,12 +67,40 @@ def test_reply_draft_scopes_evidence_conflicts_and_publish(tmp_path):
                                               "evidence_version": current}).json()
         wrong = staff.post(path + "/messages", json={**publish, "draft_revision": reviewed["revision"], "action": "close"})
         assert wrong.status_code == 409 and wrong.json()["detail"]["code"] == "reply_draft_conflict"
-        posted = staff.post(path + "/messages", json={**publish, "draft_revision": reviewed["revision"]})
-        assert posted.is_success and posted.json()["status"] == "核实中"
+        confirmed = {**publish, "draft_revision": reviewed["revision"], "request_id": reviewed["revision"]}
+        receipt_url = path + "/publication-receipts/" + confirmed["request_id"]
+        assert staff.get(receipt_url).status_code == 404
+        barrier = Barrier(2)
+
+        def submit_confirmed_reply():
+            """同时提交同一个已确认的草稿，模拟重试撞上原请求。"""
+            barrier.wait(timeout=10)
+            return staff.post(path + "/messages", json=confirmed)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(submit_confirmed_reply) for _ in range(2)]
+            posted, retried = [attempt.result() for attempt in attempts]
+        assert posted.is_success and retried.is_success
+        receipt = posted.json()["publication_receipt"]
+        assert retried.json()["publication_receipt"] == receipt
+        assert receipt["status_after"] == "核实中" and receipt["action"] == "progress"
+        assert receipt["text"] == newest["text"].strip()
+        assert receipt["published_by"] == posted.json()["assignee"]
+        assert staff.get(receipt_url).json()["publication_receipt"] == receipt
+        assert admin.get(receipt_url).status_code == 404
+        assert buyer.get(receipt_url).status_code == 403
+        modified = staff.post(path + "/messages", json={**confirmed, "text": "不能用原标识发布另一段正文"})
+        assert modified.status_code == 409 and modified.json()["detail"]["code"] == "publication_request_conflict"
+        another = staff.post(other + "/messages", json=confirmed)
+        assert another.status_code == 409 and another.json()["detail"]["code"] == "publication_request_conflict"
         cleared = staff.get(endpoint).json()
         assert cleared["text"] == "" and cleared["revision"] != reviewed["revision"]
         assert admin.get(endpoint).json()["text"] == "管理员本人的草稿"
-        assert buyer.get(public).json()["events"][-1]["text"] == newest["text"].strip()
+        buyer_view = buyer.get(public).json()
+        reply, = [event for event in buyer_view["events"] if event["kind"] == "reply"]
+        assert reply["id"] == receipt["event_id"] and reply["occurred_at"] == receipt["published_at"]
+        assert reply["text"] == newest["text"].strip()
+        assert "published_by" not in reply and "reply_publications" not in buyer_view
 
         delayed = staff.put(endpoint, json={**payload, "edit_sequence": 5, "expected_revision": reviewed["revision"]})
         assert delayed.status_code == 409
@@ -82,4 +113,7 @@ def test_reply_draft_scopes_evidence_conflicts_and_publish(tmp_path):
         }).is_success
         assert staff.get(endpoint).status_code == 403
         assert staff.put(endpoint, json={**payload, "edit_sequence": 7}).status_code == 403
+        assert staff.get(receipt_url).status_code == 403
+        assert staff.get(path).json()["reply_publications"] == []
+        assert admin.get(path).json()["reply_publications"] == [receipt]
         assert admin.get(endpoint).json()["text"] == "管理员本人的草稿"
