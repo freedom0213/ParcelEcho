@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TicketPriority, type TicketStaff,
-  type TrackingEvent } from '../../api/client'
+  type SupportReplyAction, type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
@@ -11,6 +11,7 @@ import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
 import TicketProgress from './TicketProgress.vue'
 import { useRequest, type Source } from './knowledge'
+import { useStaffReplyDraft } from './useStaffReplyDraft'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -34,6 +35,7 @@ const assignmentOptions = computed(() => assignmentCandidates.value.map(staff =>
 const showPriority = computed(() => ticket.value?.can_process && (ticket.value.reopen_pending
   || !['已解决', '已关闭'].includes(ticket.value.status)))
 const draft = ref('')
+const reopenText = ref('')
 const showVerification = ref(false)
 const verificationSources = [
   { value: '驿站', label: '驿站' },
@@ -50,7 +52,7 @@ const draftEvidenceVersion = ref<string>()
 const reviewedDraftVersion = ref<string>()
 const evidenceConflict = ref(false)
 const selected = ref<number>()
-const replyAction = ref<'reply' | 'progress' | 'complete' | 'close'>('reply')
+const replyAction = ref<SupportReplyAction>('reply')
 const reopenDecision = ref<'approve' | 'reject'>('approve')
 const pending = ref(false)
 const error = ref('')
@@ -103,6 +105,29 @@ const investigationConflict = ref(false)
 const evidenceReview = ref<EvidenceReview>()
 const { busy: checking, error: evidenceError, run: reviewEvidence } = useRequest()
 const path = '/support/tickets/' + encodeURIComponent(props.id)
+const replyText = computed({
+  get: () => draft.value,
+  set: value => {
+    if (!value.trim()) draftEvidenceVersion.value = undefined
+    else if (!draft.value.trim()) draftEvidenceVersion.value = ticket.value?.evidence_version
+    draft.value = value
+  },
+})
+const replyStore = useStaffReplyDraft(path + '/reply-draft', () => Boolean(ticket.value?.can_process), () => {
+  const version = draftEvidenceVersion.value ?? ticket.value?.evidence_version
+  if (version) return {
+    text: draft.value, reply_action: replyAction.value, report_id: selected.value ?? null, evidence_version: version,
+  }
+}, saved => {
+  draft.value = saved?.text ?? ''
+  draftEvidenceVersion.value = saved?.evidence_version
+  replyAction.value = saved?.reply_action ?? 'reply'
+  selected.value = saved?.report_id ?? undefined
+  reviewedDraftVersion.value = undefined
+  evidenceConflict.value = false
+})
+const { ready: draftReady, saving: draftSaving, loadError: draftLoadError, saveError: draftSaveError,
+  conflict: draftSaveConflict, status: draftStatus } = replyStore
 const currentEvidence = computed(() => {
   const snapshot = evidenceReview.value
   if (snapshot && snapshot.evidence_version === ticket.value?.evidence_version) return snapshot
@@ -122,12 +147,14 @@ const reports = computed(() => ticket.value?.events.filter(e => e.kind === 'stat
 const readyReports = computed(() => reports.value.filter(report =>
   !ticket.value?.events.some(e => e.source_report_id === report.id),
 ))
+const unavailableDraftReport = computed(() => Boolean(draft.value.trim() && selected.value
+  && !readyReports.value.some(report => report.id === selected.value)))
 const reportOptions = computed(() => [
   { value: 0, label: '直接回复' },
   ...readyReports.value.map(report => ({ value: report.id, label: report.text })),
 ])
 const reportChoice = computed({
-  get: () => selected.value ?? 0,
+  get: () => unavailableDraftReport.value ? 0 : selected.value ?? 0,
   set: (value: number) => { selected.value = value || undefined },
 })
 const published = computed(() => ticket.value?.events.filter(isPublicTicketEvent) ?? [])
@@ -176,9 +203,8 @@ async function moveTab(event: KeyboardEvent, index: number) {
 }
 
 async function useSuggestedReply() {
-  if (draft.value.trim() || !suggestedReply.value) return
-  draftEvidenceVersion.value = undefined
-  draft.value = suggestedReply.value
+  if (!draftReady.value || draft.value.trim() || !suggestedReply.value) return
+  replyText.value = suggestedReply.value
   activeSection.value = 'progress'
   await nextTick()
   replyInput.value?.focus()
@@ -212,7 +238,7 @@ function generate() {
   })
 }
 function draftFromInvestigation(id: string, evidenceVersion: string) {
-  if (pending.value || generating.value || ticket.value?.status !== '核实中' || draft.value.trim()) return
+  if (!draftReady.value || pending.value || generating.value || ticket.value?.status !== '核实中' || draft.value.trim()) return
   if (evidenceVersion !== ticket.value.evidence_version) return
   draftInvestigation.value = { id, evidenceVersion }
   investigationConflict.value = false
@@ -252,13 +278,14 @@ async function keepReviewedDraft() {
   draftEvidenceVersion.value = reviewedDraftVersion.value
   reviewedDraftVersion.value = undefined
   evidenceConflict.value = false
+  void replyStore.flush()
   activeSection.value = 'progress'
   await nextTick()
   replyInput.value?.focus()
 }
 function draftFromEvidence() {
   const review = currentEvidence.value
-  if (!review?.next_step || ticket.value?.status !== '核实中' || draft.value.trim()) return
+  if (!draftReady.value || !review?.next_step || ticket.value?.status !== '核实中' || draft.value.trim()) return
   clearDraftInvestigation()
   const report = readyReports.value.find(item => item.id === review.station_report?.id)
   selected.value = report?.id
@@ -270,6 +297,7 @@ function draftFromEvidence() {
 const insertionHint = computed(() => {
   const result = generated.value
   if (!result) return ''
+  if (!draftReady.value) return '请先完成已保存草稿的读取。'
   if (ticket.value?.status !== '核实中') return '工单进入核实中后可以填入回复。'
   if (result.reply.evidence_version !== ticket.value.evidence_version
     || result.reply.latest_event_id !== (ticket.value.events.at(-1)?.id ?? null)
@@ -338,7 +366,8 @@ async function saveOwnership(action: 'claim' | 'assignment' | 'priority') {
 }
 
 async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up') {
-  if (pending.value || (action === 'feedback' && needsDraftReview.value)) return
+  if (pending.value || (action === 'feedback' && (!draftReady.value || needsDraftReview.value
+    || unavailableDraftReport.value || draftSaveConflict.value))) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
   pending.value = true
   error.value = ''
@@ -346,16 +375,16 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
   const hadReadyReports = readyReports.value.length > 0
   try {
     if (action === 'feedback') {
-      const data = { text: draft.value.trim(), evidence_version: draftEvidenceVersion.value }
+      if (!await replyStore.flush() || !replyStore.revision.value || !draft.value.trim()) return
+      const data = { text: draft.value.trim(), evidence_version: draftEvidenceVersion.value,
+        draft_revision: replyStore.revision.value }
       ticket.value = selected.value
         ? await api<SupportTicket>(path + '/feedback', { ...data, report_id: selected.value })
         : await api<SupportTicket>(path + '/messages', { ...data, action: replyAction.value })
-      draft.value = ''
-      draftEvidenceVersion.value = undefined
-      replyAction.value = 'reply'
+      await replyStore.clearPublished()
     } else if (action === 'reopen') {
-      ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: draft.value.trim() })
-      draft.value = ''
+      ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: reopenText.value.trim() })
+      reopenText.value = ''
     } else if (action === 'verification') {
       ticket.value = await api<SupportTicket>(path + '/verification-notes', {
         source: verificationSource.value,
@@ -382,8 +411,10 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       verification: '内部核实记录已保存。',
       'complete-follow-up': '跟进结果已保存。',
     }[action]
-    if (!hadReadyReports) selected.value = readyReports.value.at(-1)?.id
-    else if (selected.value && !readyReports.value.some(e => e.id === selected.value)) selected.value = undefined
+    if (!draft.value.trim()) {
+      if (!hadReadyReports) selected.value = readyReports.value.at(-1)?.id
+      else if (selected.value && !readyReports.value.some(e => e.id === selected.value)) selected.value = undefined
+    }
     return ticket.value
   } catch (cause) {
     if (action === 'feedback' && cause instanceof ApiError && cause.code === 'ticket_evidence_changed') {
@@ -394,6 +425,8 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       await nextTick()
       const button = draftRecheckButton.value?.$el as HTMLElement | undefined
       button?.focus()
+    } else if (action === 'feedback' && cause instanceof ApiError && cause.code === 'reply_draft_conflict') {
+      replyStore.showConflict(cause.message)
     } else {
       error.value = cause instanceof Error ? cause.message : '工单操作失败'
       if (cause instanceof ApiError && ['ticket_assigned_elsewhere', 'ticket_unassigned'].includes(cause.code ?? '')) {
@@ -415,6 +448,7 @@ watch(() => ticket.value?.can_process, allowed => {
   generated.value = undefined
   showVerification.value = false
   followUpEditor.value = undefined
+  reopenText.value = ''
 })
 onMounted(() => request())
 </script>
@@ -486,13 +520,31 @@ onMounted(() => request())
         <TicketProgress :events="published" />
         <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="request('feedback')">
           <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
-            :options="reportOptions" :disabled="pending || generating" />
+            :options="reportOptions" :disabled="pending || generating || !draftReady" />
           <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
-            :options="replyActionOptions" :disabled="pending || generating" />
-          <p v-else class="muted">发布后将{{ replyMode }}。</p>
+            :options="replyActionOptions" :disabled="pending || generating || !draftReady" />
+          <p v-else-if="!unavailableDraftReport" class="muted">发布后将{{ replyMode }}。</p>
+          <div v-if="unavailableDraftReport" class="draft-review">
+            <p role="status">之前选用的驿站反馈已不可发布，请重新选择回复依据。</p>
+            <Button type="button" variant="outline" size="sm" :disabled="pending" @click="selected = undefined">改为直接回复</Button>
+          </div>
           <label for="support-reply">给买家的回复
-            <textarea id="support-reply" ref="replyInput" v-model="draft" maxlength="1500" rows="4" :disabled="pending"></textarea>
+            <textarea id="support-reply" ref="replyInput" v-model="replyText" maxlength="1500" rows="4"
+              :disabled="pending || !draftReady" @blur="replyStore.flush()"></textarea>
           </label>
+          <small v-if="draftStatus" class="muted" role="status">{{ draftStatus }}</small>
+          <div v-if="draftLoadError || draftSaveError" class="draft-review">
+            <p role="alert">{{ draftLoadError || draftSaveError }}</p>
+            <Button v-if="draftLoadError" type="button" variant="outline" size="sm" @click="replyStore.restore">重新读取草稿</Button>
+            <template v-else>
+              <Button v-if="draftSaveConflict" type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.resolveConflict">用当前内容覆盖保存</Button>
+              <Button v-else type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.flush">重试保存</Button>
+              <Button type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.discardUnsaved">放弃本次未保存的修改</Button>
+            </template>
+          </div>
           <div v-if="needsDraftReview" class="draft-review">
             <p role="status">工单进展或物流证据已更新，已保留你编辑的回复。</p>
             <template v-if="canConfirmDraft">
@@ -503,15 +555,16 @@ onMounted(() => request())
             <Button v-else ref="draftRecheckButton" type="button" variant="outline" size="sm" :disabled="pending || checking || generating"
               @click="recheckDraft">重新核对当前依据</Button>
           </div>
-          <Button type="submit" :disabled="pending || needsDraftReview || !draft.trim()">发布回复</Button>
+          <Button type="submit" :disabled="pending || !draftReady || draftSaveConflict || needsDraftReview
+            || unavailableDraftReport || !draft.trim()">发布回复</Button>
         </form>
         <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
         <form v-else-if="ticket.can_process && ticket.reopen_pending" @submit.prevent="request('reopen')">
           <StaffSelect v-model="reopenDecision" label="重新开启审核" :options="reopenOptions" :disabled="pending" />
           <label for="reopen-decision">审核说明
-            <textarea id="reopen-decision" v-model="draft" maxlength="1500" rows="3" :disabled="pending"></textarea>
+            <textarea id="reopen-decision" v-model="reopenText" maxlength="1500" rows="3" :disabled="pending"></textarea>
           </label>
-          <Button type="submit" :disabled="pending || !draft.trim()">提交审核结果</Button>
+          <Button type="submit" :disabled="pending || !reopenText.trim()">提交审核结果</Button>
         </form>
       </section>
       </section>
@@ -600,7 +653,7 @@ onMounted(() => request())
             </dl>
           </details>
           <Button v-if="currentEvidence.next_step && ticket.status === '核实中'" size="sm" variant="outline"
-            :disabled="checking || pending || generating || Boolean(draft.trim())" @click="draftFromEvidence">按建议生成草稿</Button>
+            :disabled="!draftReady || checking || pending || generating || Boolean(draft.trim())" @click="draftFromEvidence">按建议生成草稿</Button>
         </section>
         <p v-else-if="evidenceReview" class="muted" role="status">工单进展已更新，请重新核对{{ evidenceTitle }}。</p>
         <template v-if="ticket.evidence">
@@ -712,7 +765,7 @@ onMounted(() => request())
           </div>
           <SignatureInvestigationPanel v-if="ticket.issue_type === '签收核实'" v-show="assistantMode === 'investigate'"
             :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :active="assistantOpen && assistantMode === 'investigate'"
-            :pending="pending || generating" :can-draft="ticket.status === '核实中'" :draft-occupied="Boolean(draft.trim())"
+            :pending="pending || generating" :can-draft="draftReady && ticket.status === '核实中'" :draft-occupied="Boolean(draft.trim())"
             @draft="draftFromInvestigation" @refresh="request()" />
           <div v-if="ticket.investigation_id" class="staff-source-summary">
             <p v-if="ticket.evidence?.待核实"><strong>来源调查待核实</strong> · {{ ticket.evidence.待核实 }}</p>
@@ -752,7 +805,7 @@ onMounted(() => request())
             <template v-if="suggestedReply">
               <h3>驿站反馈模板</h3>
               <p class="ticket-reply">{{ suggestedReply }}</p>
-              <Button size="sm" :disabled="pending || Boolean(draft.trim())" @click="useSuggestedReply">填入回复框</Button>
+              <Button size="sm" :disabled="!draftReady || pending || Boolean(draft.trim())" @click="useSuggestedReply">填入回复框</Button>
               <p v-if="draft.trim()" class="muted">回复框已有内容，可在回复框内继续编辑。</p>
             </template>
           </template>

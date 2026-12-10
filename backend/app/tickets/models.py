@@ -70,6 +70,22 @@ class TicketForm(Base):
     issue_type: Mapped[str]
 
 
+class StaffReplyDraft(Base):
+    """保存单一客服在一张工单上的私有回复草稿与编辑版本。"""
+
+    __tablename__ = "staff_reply_drafts"
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    staff_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    text: Mapped[str]
+    reply_action: Mapped[str]
+    report_id: Mapped[int | None] = mapped_column(ForeignKey("ticket_events.id"))
+    evidence_version: Mapped[str]
+    revision: Mapped[str]
+    editor_id: Mapped[str]
+    edit_sequence: Mapped[int]
+    updated_at: Mapped[str]
+
+
 class TicketRead(Base):
     __tablename__ = "ticket_reads"
     ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)

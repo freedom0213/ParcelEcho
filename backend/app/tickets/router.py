@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from app.auth.dependencies import CurrentAccount, Database, SupportAccount
 from . import service
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, LegacyTicketConfirmation,
-                      PublishFeedback, ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
+                      PublishFeedback, ReopenDecision, SaveStaffReplyDraft, StaffReplyDraftView,
+                      SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft,
                       SetTicketPriority, TicketMessage, TicketNotification, TicketQueuePage, TicketQueueQuery,
                       TicketReadMark, TicketStaff, TicketWorkbench,
                       VerificationFollowUpResult, VerificationNote)
@@ -89,6 +90,20 @@ def ticket_workbench(user: SupportAccount, db: Database):
 def detail(ticket_id: int, user: CurrentAccount, db: Database):
     """返回工单详情，并按归属控制内部核实材料的可见范围。"""
     return service.support_detail(db, user, ticket_id, preview=True)
+
+
+@router.get("/support/tickets/{ticket_id}/reply-draft", response_model=StaffReplyDraftView | None)
+def read_reply_draft(ticket_id: int, user: SupportAccount, db: Database, response: Response):
+    """恢复当前登录客服的私有回复草稿。"""
+    response.headers["Cache-Control"] = "no-store"
+    return service.read_reply_draft(db, user, ticket_id)
+
+
+@router.put("/support/tickets/{ticket_id}/reply-draft", response_model=StaffReplyDraftView)
+def save_reply_draft(ticket_id: int, data: SaveStaffReplyDraft, user: SupportAccount, db: Database, response: Response):
+    """保存当前登录客服的草稿，保留原有证据版本供复核。"""
+    response.headers["Cache-Control"] = "no-store"
+    return service.save_reply_draft(db, user, ticket_id, data)
 
 
 @router.get("/support/ticket-assignees", response_model=list[TicketStaff])

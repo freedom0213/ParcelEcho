@@ -94,6 +94,17 @@ export interface TicketEvent {
   outcome?: string | null; source_report_id?: number | null
 }
 export interface BuyerTicket extends Ticket { events: TicketEvent[] }
+export type SupportReplyAction = 'reply' | 'progress' | 'complete' | 'close'
+export interface StaffReplyDraftContent {
+  text: string
+  reply_action: SupportReplyAction
+  report_id: number | null
+  evidence_version: string
+}
+export interface StaffReplyDraft extends StaffReplyDraftContent {
+  revision: string
+  updated_at: string
+}
 export interface BuyerTicketSummary extends Ticket {
   product: string
   tracking_number: string
@@ -140,9 +151,11 @@ export class ApiError extends Error {
 }
 
 /** API 使用同源登录 Cookie，服务端负责判断实际访问权限。 */
-export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
-  const response = await fetch('/api' + path, body === undefined ? { method } : body instanceof FormData ? { method, body } : {
-    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST',
+  options?: Pick<RequestInit, 'keepalive'>): Promise<T> {
+  const response = await fetch('/api' + path, body === undefined ? { method, ...options }
+    : body instanceof FormData ? { method, body, ...options } : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options,
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}))

@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 EvidenceVersion = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+DraftRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']
 
 
 class TicketSummary(BaseModel):
@@ -122,6 +124,7 @@ class PublishFeedback(BaseModel):
     report_id: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=1500)
     evidence_version: EvidenceVersion | None = None
+    draft_revision: DraftRevision | None = None
 
 
 class TicketMessage(BaseModel):
@@ -232,7 +235,29 @@ class TicketWorkbench(BaseModel):
     recent_assignments: list[RecentTicketAssignment]
 
 
-SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']
+class StaffReplyDraftView(BaseModel):
+    """此登录客服可恢复的回复、处理方式及当时的证据版本。"""
+
+    model_config = ConfigDict(from_attributes=True)
+    text: str
+    reply_action: SupportReplyAction
+    report_id: int | None
+    evidence_version: EvidenceVersion
+    revision: DraftRevision
+    updated_at: str
+
+
+class SaveStaffReplyDraft(BaseModel):
+    """保存私有回复，并带上页面来源和先前版本供并发校验。"""
+
+    text: str = Field(max_length=1500)
+    reply_action: SupportReplyAction
+    report_id: int | None = Field(default=None, gt=0)
+    evidence_version: EvidenceVersion
+    expected_username: str = Field(min_length=1, max_length=100)
+    expected_revision: DraftRevision | None
+    editor_id: DraftRevision
+    edit_sequence: int = Field(gt=0, le=2**31 - 1)
 
 
 class SupportMessage(TicketMessage):
@@ -240,6 +265,7 @@ class SupportMessage(TicketMessage):
 
     action: SupportReplyAction
     evidence_version: EvidenceVersion | None = None
+    draft_revision: DraftRevision | None = None
 
 
 class VerificationNote(BaseModel):

@@ -11,7 +11,7 @@ from app.knowledge.search_index import SEARCH_REVISION, create_search_index
 from app.logistics.models import ShippingNotificationRead
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
-from app.tickets.models import TicketAssignment, TicketForm, TicketRead
+from app.tickets.models import StaffReplyDraft, TicketAssignment, TicketForm, TicketRead
 from .database import Base
 
 KNOWLEDGE_REVISION = "0001_knowledge_documents"
@@ -31,9 +31,10 @@ SUPPORT_INVESTIGATION_REVISION = "0009_support_investigation_results"
 SUPPORT_INVESTIGATION_TABLES = (SupportInvestigationResult.__table__,)
 ACCOUNT_SECURITY_REVISION = "0010_account_security"
 TICKET_ASSIGNMENT_REVISION = "0011_ticket_assignment"
+STAFF_REPLY_DRAFT_REVISION = "0012_staff_reply_drafts"
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
                    + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES
-                   + (TicketAssignment.__table__,))
+                   + (TicketAssignment.__table__, StaffReplyDraft.__table__))
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -132,4 +133,9 @@ def initialize_schema(engine: Engine) -> None:
             TicketAssignment.__table__.create(connection, checkfirst=True)
             connection.execute(revisions.insert().values(
                 revision=TICKET_ASSIGNMENT_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if STAFF_REPLY_DRAFT_REVISION not in applied:
+            StaffReplyDraft.__table__.create(connection, checkfirst=True)
+            connection.execute(revisions.insert().values(
+                revision=STAFF_REPLY_DRAFT_REVISION, applied_at=datetime.now(timezone.utc),
             ))

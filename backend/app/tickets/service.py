@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, select, text
@@ -12,10 +13,12 @@ from app.orders.models import Order
 from app.orders.service import order_detail
 from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
-from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm, TicketRead
+from .models import (PUBLIC_TICKET_EVENT_KINDS, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
+                     TicketForm, TicketRead)
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
-                      RecentTicketAssignment, TicketAccess, TicketAssignmentView, TicketNotification, TicketPriority,
+                      RecentTicketAssignment, SaveStaffReplyDraft, StaffReplyDraftView, TicketAccess,
+                      TicketAssignmentView, TicketNotification, TicketPriority,
                       TicketQueuePage, TicketQueueQuery, TicketQueueRow, TicketStaff, TicketWorkbench, VerificationNote)
 
 PENDING = "待核实"
@@ -94,6 +97,66 @@ def _require_assignee(user: Account, ticket: Ticket) -> None:
         raise HTTPException(409, {"code": "ticket_unassigned", "message": "请先领取或分配这张工单。"})
     if ticket.assignee_id != user.id and user.role != "admin":
         raise HTTPException(403, {"code": "ticket_assigned_elsewhere", "message": "这张工单由其他客服负责。"})
+
+
+def read_reply_draft(db: Session, user: Account, ticket_id: int) -> StaffReplyDraftView | None:
+    """读取当前有处理权限的登录客服本人的草稿。"""
+    require_role(user, "support")
+    _require_assignee(user, _ticket(db, ticket_id))
+    draft = db.get(StaffReplyDraft, (ticket_id, user.id))
+    return StaffReplyDraftView.model_validate(draft) if draft else None
+
+
+def save_reply_draft(db: Session, user: Account, ticket_id: int, data: SaveStaffReplyDraft) -> StaffReplyDraftView:
+    """按登录客服保存草稿，阻止另一页面或迟到请求覆盖新输入。"""
+    require_role(user, "support")
+    # 登录凭证决定草稿所有者。页面账号只用于拒绝换号前的迟到请求。
+    if data.expected_username != user.username:
+        raise HTTPException(409, {"code": "reply_draft_account_changed", "message": "登录账号已变化，请重新打开工单。"})
+    _write_lock(db)
+    _require_assignee(user, _ticket(db, ticket_id))
+    draft = db.get(StaffReplyDraft, (ticket_id, user.id))
+    same_editor = draft is not None and draft.editor_id == data.editor_id
+    if same_editor and data.edit_sequence <= draft.edit_sequence:
+        return StaffReplyDraftView.model_validate(draft)
+    if not same_editor and data.expected_revision != (draft.revision if draft else None):
+        raise HTTPException(409, {"code": "reply_draft_conflict", "message": "草稿已在另一页面更新，当前输入已保留。"})
+    if data.report_id is not None:
+        report = db.get(TicketEvent, data.report_id)
+        if report is None or report.ticket_id != ticket_id or report.kind != "station_report":
+            raise HTTPException(422, "请选择这张工单的驿站反馈。")
+    if draft is None:
+        draft = StaffReplyDraft(ticket_id=ticket_id, staff_id=user.id)
+        db.add(draft)
+    draft.text, draft.reply_action, draft.report_id = data.text, data.reply_action, data.report_id
+    draft.evidence_version = data.evidence_version
+    draft.revision, draft.editor_id, draft.edit_sequence = uuid4().hex, data.editor_id, data.edit_sequence
+    draft.updated_at = datetime.now(timezone.utc).isoformat()
+    result = StaffReplyDraftView.model_validate(draft)
+    db.commit()
+    return result
+
+
+def _validated_reply_draft(db: Session, user: Account, ticket: Ticket,
+                           data: SupportMessage | PublishFeedback, events: list[TicketEvent]) -> StaffReplyDraft | None:
+    """发布时锁定页面保存的草稿，并核对文字、所选处理方式和证据。"""
+    if data.draft_revision is None:
+        return None
+    draft = db.get(StaffReplyDraft, (ticket.id, user.id))
+    report_id = data.report_id if isinstance(data, PublishFeedback) else None
+    if (draft is None or draft.revision != data.draft_revision or draft.text.strip() != data.text.strip()
+            or draft.report_id != report_id or isinstance(data, SupportMessage) and draft.reply_action != data.action):
+        raise HTTPException(409, {"code": "reply_draft_conflict", "message": "草稿已更新，当前输入已保留，请重新确认后发布。"})
+    require_current_evidence(draft.evidence_version, evidence_version(db, ticket, events))
+    return draft
+
+
+def _clear_published_draft(draft: StaffReplyDraft | None) -> None:
+    """清除已发布的私有正文，保留空版本防止迟到的自动保存恢复它。"""
+    if draft is not None:
+        draft.text, draft.reply_action, draft.report_id = "", "reply", None
+        draft.revision, draft.editor_id, draft.edit_sequence = uuid4().hex, uuid4().hex, 0
+        draft.updated_at = datetime.now(timezone.utc).isoformat()
 
 
 def _eligible_for_assignment(db: Session, ticket: Ticket) -> None:
@@ -362,13 +425,16 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     _require_assignee(user, ticket)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
-    events = repository.ticket_events(db, ticket.id) if data.action == "progress" or data.evidence_version else []
+    with_evidence = data.action == "progress" or data.evidence_version or data.draft_revision
+    events = repository.ticket_events(db, ticket.id) if with_evidence else []
+    draft = _validated_reply_draft(db, user, ticket, data, events)
     if data.action == "progress":
         latest = next((event for event in reversed(events) if event.kind in PUBLIC_TICKET_EVENT_KINDS), None)
         if latest and latest.kind == "reply" and latest.outcome == "progress" and latest.text == data.text:
+            _clear_published_draft(draft)
             db.commit()
             return support_detail(db, user, ticket_id, preview=True)
-    if data.evidence_version:
+    if draft is None and data.evidence_version:
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
     ticket.status = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
                      "complete": WAITING_BUYER, "close": CLOSED}[data.action]
@@ -376,6 +442,7 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     if data.action in {"complete", "close"}:
         _append(db, ticket, "completed" if data.action == "complete" else "closed",
                 "客服已提交处理结果，等待买家确认。" if data.action == "complete" else "客服已关闭工单。")
+    _clear_published_draft(draft)
     db.commit()
     return support_detail(db, user, ticket_id, preview=True)
 
@@ -548,14 +615,17 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     ticket = _ticket(db, ticket_id)
     _require_assignee(user, ticket)
     events = repository.ticket_events(db, ticket.id)
+    draft = _validated_reply_draft(db, user, ticket, data, events)
     if any(e.source_report_id == data.report_id for e in events):
+        if draft is not None:
+            raise HTTPException(409, "这条驿站反馈已发布，请重新选择回复依据。")
         db.commit()
         return support_detail(db, user, ticket_id, preview=True)
     report = next((e for e in events if e.id == data.report_id and e.kind == "station_report"), None)
     message = data.text.strip()
     if ticket.status != IN_PROGRESS or report is None or not message:
         raise HTTPException(409, "请先选择本工单的核实反馈并填写回复")
-    if data.evidence_version:
+    if draft is None and data.evidence_version:
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
     if report.outcome == "found":
         ticket.status = WAITING_BUYER
@@ -564,5 +634,6 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
     _append(db, ticket, "reply", message, outcome=report.outcome, report_id=report.id)
     if report.outcome == "found":
         _append(db, ticket, "completed", "客服已提交核实结果，等待买家确认。")
+    _clear_published_draft(draft)
     db.commit()
     return support_detail(db, user, ticket_id, preview=True)
