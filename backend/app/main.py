@@ -14,6 +14,7 @@ from app.knowledge.router import router as knowledge_router
 from app.logistics.amap import router as map_router
 from app.logistics.router import router as logistics_router
 from app.orders.router import router as orders_router
+from app.orders.router import support_router as support_orders_router
 from app.prompts.router import router as prompts_router
 from app.tickets.router import router as tickets_router
 from demo.seed import seed_demo
@@ -41,6 +42,7 @@ def create_app(db_file: Path = BACKEND / "data" / "parcel.db") -> FastAPI:
     app.include_router(auth_router)
     app.include_router(assistant_router)
     app.include_router(orders_router)
+    app.include_router(support_orders_router)
     app.include_router(logistics_router)
     app.include_router(map_router)
     app.include_router(tickets_router)

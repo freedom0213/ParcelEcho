@@ -38,7 +38,7 @@ export function isPublicTicketEvent(event: TicketEvent) {
   return publicKinds.has(event.kind)
 }
 
-export function useTicketResource<T>(endpoint: () => string) {
+export function useTicketResource<T>(endpoint: () => string, fallback = '工单读取失败') {
   const data = shallowRef<T>()
   const responseFor = ref('')
   const loading = ref(true)
@@ -58,7 +58,7 @@ export function useTicketResource<T>(endpoint: () => string) {
       }
     } catch (cause) {
       if (current === request && path === endpoint()) {
-        error.value = cause instanceof Error ? cause.message : '工单读取失败'
+        error.value = cause instanceof Error ? cause.message : fallback
       }
     } finally {
       if (current === request) loading.value = false

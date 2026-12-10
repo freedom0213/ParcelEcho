@@ -8,7 +8,8 @@ import DialogFooter from '../../components/tailadmin/ui/dialog/DialogFooter.vue'
 import DialogHeader from '../../components/tailadmin/ui/dialog/DialogHeader.vue'
 import DialogTitle from '../../components/tailadmin/ui/dialog/DialogTitle.vue'
 
-defineProps<{ title: string; wide?: boolean; nested?: boolean; ticket?: boolean; description?: string; closeLabel?: string }>()
+defineProps<{ title: string; wide?: boolean; nested?: boolean; ticket?: boolean; drawer?: boolean;
+  description?: string; closeLabel?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
 
@@ -22,8 +23,9 @@ function restoreFocus(event: Event) {
   <Dialog :open="true" @update:open="open => { if (!open) emit('close') }">
     <DialogContent portal-target=".support-shell"
       :overlay-class="nested ? 'z-[110]' : undefined"
-      :class="['support-dialog', ticket && 'support-ticket-dialog', wide && 'support-dialog-wide', nested && 'z-[111]']"
-      @interact-outside.prevent @close-auto-focus="restoreFocus">
+      :class="['support-dialog', ticket && 'support-ticket-dialog', wide && 'support-dialog-wide',
+        drawer && 'support-side-drawer', nested && 'z-[111]']"
+      @interact-outside="event => { if (!drawer) event.preventDefault() }" @close-auto-focus="restoreFocus">
       <DialogHeader class="pe-10">
         <DialogTitle class="flex flex-wrap items-center gap-2">{{ title }} <slot name="badge" /></DialogTitle>
         <DialogDescription v-if="description">{{ description }}</DialogDescription>

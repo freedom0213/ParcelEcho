@@ -171,6 +171,33 @@ export interface SupportTicket extends BuyerTicket, TicketAccess {
     待核实: string
   } | null
 }
+
+export interface SupportOrderRow {
+  number: string
+  product: string
+  buyer_label: string
+  ordered_on: string
+  status: string
+  tracking_number: string | null
+  package_count: number
+  ticket_count: number
+  has_exception: boolean
+}
+
+export interface SupportOrderPage {
+  items: SupportOrderRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface SupportOrderDetail extends SupportOrderRow {
+  specification: string
+  quantity: number
+  total_cents: number
+  packages: { tracking_number: string; carrier: string; status: string; last_scan_at: string | null }[]
+  tickets: { id: number; title: string; status: string }[]
+}
 export function ticketTime(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
 }

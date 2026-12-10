@@ -158,6 +158,21 @@
 .support-shell .support-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
 .support-shell .support-ticket-dialog { max-width: min(760px, calc(100vw - 32px)); }
 .support-shell .support-dialog-wide { max-width: min(1080px, calc(100vw - 32px)); }
+.support-shell .support-side-drawer {
+  display: flex;
+  flex-direction: column;
+  inset: 0 0 0 auto;
+  translate: none;
+  width: min(460px, calc(100% - 16px));
+  max-width: none;
+  max-height: none;
+  padding: 20px;
+  border-radius: 12px 0 0 12px;
+}
+.support-side-drawer .support-dialog-body { flex: 1; }
+.support-shell .support-side-drawer[data-state='open'] { animation: support-side-drawer-in 220ms ease-out; }
+.support-shell .support-side-drawer[data-state='closed'] { animation: support-side-drawer-in 180ms ease-in reverse; }
+@keyframes support-side-drawer-in { from { transform: translateX(100%); } }
 .support-dialog [data-slot='dialog-description'] { margin: 0; }
 html:has(.mobile-menu-open) { overflow: hidden; }
 .support-dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }

@@ -28,6 +28,7 @@ interface NavigationModule { id: string; label: string; icon: Component; admin?:
 const groups: NavigationModule[] = [
   { id: 'business', label: '业务中心', icon: TicketIcon, pages: [
     { path: '/manage/home', label: '工作台' }, { path: '/manage/tickets', label: '工单管理' },
+    { path: '/manage/orders', label: '订单查询' },
   ] },
   { id: 'knowledge', label: '知识库', icon: PageIcon, pages: [
     { path: '/manage/knowledge/documents', label: '知识文档' },
@@ -45,6 +46,8 @@ const parent = computed(() => typeof route.meta.parent === 'string' ? route.meta
 const parentPage = computed(() => pages.value.find(page => page.path === parent.value))
 const heading = computed(() => route.params.id && parent.value === '/manage/tickets'
   ? '工单 #' + route.params.id
+  : route.params.number && parent.value === '/manage/orders'
+    ? String(route.params.number)
   : String(route.meta.label || '工作台'))
 const showMenu = computed(() => narrow.value ? mobileOpen.value : !collapsed.value)
 
@@ -130,7 +133,8 @@ function findTicket() {
           <RouterLink :to="activeGroup.pages[0]!.path">{{ activeGroup.label }}</RouterLink>
           <template v-if="parentPage">
             <span aria-hidden="true">/</span>
-            <RouterLink :to="{ path: parentPage.path, query: parentPage.path === '/manage/tickets' ? route.query : undefined }">{{ parentPage.label }}</RouterLink>
+            <RouterLink :to="{ path: parentPage.path, query: ['/manage/tickets', '/manage/orders'].includes(parentPage.path)
+              ? route.query : undefined }">{{ parentPage.label }}</RouterLink>
           </template>
           <span aria-hidden="true">/</span><span aria-current="page">{{ heading }}</span>
         </nav>
