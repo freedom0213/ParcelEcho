@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { DialogContent, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { api, ApiError, ticketTime, type SupportTicket, type TicketEvent, type TicketPriority, type TicketStaff,
   type SupportReplyAction, type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
+import DialogOverlay from '../../components/tailadmin/ui/dialog/DialogOverlay.vue'
 import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
 import SupportDialog from './SupportDialog.vue'
@@ -78,6 +80,10 @@ const pending = ref(false)
 const error = ref('')
 const notice = ref('')
 const assistantOpen = ref(false)
+const assistantMedia = window.matchMedia('(max-width: 1080px)')
+const assistantNarrow = ref(assistantMedia.matches)
+const assistantDrawerOpen = computed(() => assistantNarrow.value && assistantOpen.value)
+const assistantDrawerHost = ref<HTMLElement>()
 const investigationOpen = ref(false)
 const assistantMode = ref<'investigate' | 'draft'>('draft')
 const assistantWidth = ref(360)
@@ -216,6 +222,10 @@ const verificationNotes = computed(() => {
 })
 const canCompleteFollowUp = computed(() => ticket.value?.can_process
   && !['已解决', '已关闭'].includes(ticket.value.status))
+const pendingFollowUpCount = computed(() => canCompleteFollowUp.value && ticket.value
+  ? ticket.value.pending_follow_up_ids.length + ticket.value.verification_records.reduce(
+    (count, record) => count + record.tasks.filter(task => !task.completed_at && !task.disposition).length, 0)
+  : 0)
 const latestBuyerUpdate = computed(() => {
   const messages = published.value.filter(event => event.kind === 'buyer_message' || event.kind === 'reopen_requested')
   const latest = messages.at(-1)
@@ -243,6 +253,17 @@ async function closeAssistant() {
   button?.focus()
 }
 
+function resizeAssistant(event: MediaQueryListEvent) {
+  assistantNarrow.value = event.matches
+}
+
+async function focusReplyEditor() {
+  if (assistantNarrow.value) assistantOpen.value = false
+  activeSection.value = 'progress'
+  await nextTick()
+  replyInput.value?.focus()
+}
+
 async function moveTab(event: KeyboardEvent, index: number) {
   const destinations: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: sections.length - 1 }
   const offset = destinations[event.key]
@@ -257,9 +278,7 @@ async function moveTab(event: KeyboardEvent, index: number) {
 async function useSuggestedReply() {
   if (!draftReady.value || draft.value.trim() || !suggestedReply.value) return
   replyText.value = suggestedReply.value
-  activeSection.value = 'progress'
-  await nextTick()
-  replyInput.value?.focus()
+  await focusReplyEditor()
 }
 function generate() {
   if (staleDraftInvestigation.value) return
@@ -363,9 +382,7 @@ async function insertGenerated() {
     draftEvidenceVersion.value = generated.value.reply.evidence_version
     reviewedDraftVersion.value = undefined
     evidenceConflict.value = false
-    activeSection.value = 'progress'
-    await nextTick()
-    replyInput.value?.focus()
+    await focusReplyEditor()
   }
 }
 async function openAssignment() {
@@ -569,7 +586,11 @@ watch(() => ticket.value?.can_process, allowed => {
   followUpEditor.value = undefined
   reopenText.value = ''
 })
-onMounted(() => request())
+onMounted(() => {
+  assistantMedia.addEventListener('change', resizeAssistant)
+  void request()
+})
+onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssistant))
 </script>
 
 <template>
@@ -590,7 +611,8 @@ onMounted(() => request())
           @click="openAssignment">{{ ticket.assignee ? '转派工单' : '分配工单' }}</Button>
         <Button v-if="ticket?.can_claim" :disabled="pending" @click="saveOwnership('claim')">领取工单</Button>
         <Button v-if="ticket?.can_process" ref="assistantToggle" variant="outline" class="staff-ai-button" :aria-expanded="assistantOpen"
-          aria-controls="ticket-assistant" @click="assistantOpen = !assistantOpen">{{ assistantOpen ? '收起 AI 助手' : '打开 AI 助手' }}</Button>
+          :aria-haspopup="assistantNarrow ? 'dialog' : undefined" aria-controls="ticket-assistant"
+          @click="assistantOpen = !assistantOpen">{{ assistantOpen ? '收起 AI 助手' : '打开 AI 助手' }}</Button>
         <Button v-if="ticket?.can_process && ticket.status === '待核实'" :disabled="pending" @click="request('start')">开始核实</Button>
       </div>
     </header>
@@ -612,7 +634,7 @@ onMounted(() => request())
     <p v-if="ticket && !ticket.can_process" class="muted">
       {{ ticket.can_claim ? '领取后即可核实、记录进展和回复买家。' : '当前为只读预览。' }}
     </p>
-    <div v-if="ticket" class="support-detail staff-ticket-grid" :class="{ 'with-assistant': assistantOpen }"
+    <div v-if="ticket" class="support-detail staff-ticket-grid" :class="{ 'with-assistant': assistantOpen && !assistantNarrow }"
       :style="{ '--assistant-width': assistantWidth + 'px' }">
       <div class="support-detail-main">
       <div class="staff-ticket-tabs" role="tablist" aria-label="工单详情">
@@ -620,6 +642,9 @@ onMounted(() => request())
           role="tab" :aria-selected="activeSection === section.id" :aria-controls="'ticket-panel-' + section.id"
           :tabindex="activeSection === section.id ? 0 : -1" @click="activeSection = section.id" @keydown="moveTab($event, index)">
           {{ section.label }}
+          <span v-if="section.id === 'verification' && pendingFollowUpCount" class="staff-follow-up-count">
+            {{ pendingFollowUpCount }} 项待跟进
+          </span>
         </button>
       </div>
       <section v-show="activeSection === 'progress'" id="ticket-panel-progress" class="staff-ticket-panel"
@@ -918,14 +943,24 @@ onMounted(() => request())
       </section>
       </section>
       </div>
-      <Transition name="staff-assistant">
-      <aside v-if="ticket.can_process" v-show="assistantOpen" id="ticket-assistant" class="support-card support-assistant staff-assistant" aria-labelledby="assistant-title">
+      <DialogRoot v-if="ticket.can_process" :open="assistantDrawerOpen" :unmount-on-hide="false"
+        @update:open="open => { if (!open) void closeAssistant() }">
+      <Teleport :to="assistantDrawerHost ?? 'body'" :disabled="!assistantNarrow || !assistantDrawerHost">
+      <Transition name="staff-assistant" :css="!assistantNarrow">
+      <aside v-show="assistantOpen || (assistantNarrow && Boolean(assistantDrawerHost))"
+        id="ticket-assistant" class="support-card support-assistant staff-assistant"
+        :role="assistantNarrow ? 'presentation' : undefined" :aria-labelledby="assistantNarrow ? undefined : 'assistant-title'">
         <header class="support-card-head">
-          <div><h2 id="assistant-title">工单 AI 助手</h2><p>工单 #{{ ticket.id }} · {{ ticket.order_number }}</p></div>
-          <Button variant="ghost" size="icon-sm" aria-label="收起 AI 助手" @click="closeAssistant">×</Button>
+          <div>
+            <DialogTitle v-if="assistantNarrow">工单 AI 助手</DialogTitle>
+            <h2 v-else id="assistant-title">工单 AI 助手</h2>
+            <p>工单 #{{ ticket.id }} · {{ ticket.order_number }}</p>
+          </div>
+          <Button variant="ghost" size="icon-sm" :aria-label="assistantNarrow ? '关闭 AI 助手' : '收起 AI 助手'"
+            @click="closeAssistant">×</Button>
         </header>
         <div class="support-assistant-body">
-          <label class="staff-assistant-width">面板宽度
+          <label v-if="!assistantNarrow" class="staff-assistant-width">面板宽度
             <input v-model.number="assistantWidth" type="range" min="300" max="440" step="20">
           </label>
           <div class="support-filters" role="group" aria-label="助手操作">
@@ -983,6 +1018,14 @@ onMounted(() => request())
         </div>
       </aside>
       </Transition>
+      </Teleport>
+      <DialogPortal to=".staff-shell">
+        <DialogOverlay />
+        <DialogContent class="ticket-assistant-drawer" :aria-describedby="undefined">
+          <div ref="assistantDrawerHost" class="ticket-assistant-drawer-content" />
+        </DialogContent>
+      </DialogPortal>
+      </DialogRoot>
     </div>
   </article>
   <InvestigationDialog v-if="investigationOpen && ticket?.investigation_id" nested
@@ -1039,4 +1082,47 @@ textarea { resize:vertical; }
 .publish-preview :is(h3, p) { margin: 0; }
 .publish-preview .publish-preview-message { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .close-follow-up-list { padding-left: 20px; margin: 8px 0 12px; overflow-wrap: anywhere; }
+.staff-follow-up-count {
+  display: inline-block;
+  margin-inline-start: 5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fff2d2;
+  color: #79480b;
+  font-size: 12px;
+}
+.ticket-assistant-drawer {
+  position: fixed;
+  z-index: 101;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: min(440px, calc(100% - 16px));
+  background: #f7f4fc;
+  box-shadow: -12px 0 36px #22213d26;
+}
+.ticket-assistant-drawer[data-state='open'] { animation: ticket-assistant-slide 220ms var(--staff-enter); }
+.ticket-assistant-drawer[data-state='closed'] { animation: ticket-assistant-slide 180ms ease-in reverse; }
+.ticket-assistant-drawer-content { height: 100%; }
+.ticket-assistant-drawer .staff-assistant {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ticket-assistant-drawer .support-card-head {
+  flex: none;
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+.ticket-assistant-drawer .support-card-head button { min-width: 44px; min-height: 44px; font-size: 20px; }
+.ticket-assistant-drawer .support-assistant-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+@keyframes ticket-assistant-slide { from { transform: translateX(100%); } to { transform: translateX(0); } }
 </style>

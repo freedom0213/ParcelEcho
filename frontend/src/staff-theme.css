@@ -195,11 +195,6 @@
   .staff-workbench-grid { grid-template-columns: minmax(0, 1fr); }
   .staff-workbench-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 980px) {
-  .staff-ticket .staff-ticket-grid.with-assistant { grid-template-columns: minmax(0, 1fr); }
-  .staff-ticket .staff-assistant { grid-row: 1; position: static; }
-  .staff-assistant-width { display: none; }
-}
 @media (max-width: 860px) {
   .staff-shell, .staff-shell.staff-menu-collapsed { grid-template-columns: minmax(0, 1fr); }
   .staff-navigation { --menu-width: 192px; position: fixed; inset: 0 auto 0 0; width: 268px; z-index: 40;

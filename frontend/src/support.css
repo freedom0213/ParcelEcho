@@ -188,8 +188,6 @@ html:has(.mobile-menu-open) { overflow: hidden; }
 
 @media (max-width: 1080px) {
   .support-shell { grid-template-columns: 224px minmax(0, 1fr); }
-  .support-detail.with-assistant { grid-template-columns: minmax(0, 1fr); }
-  .support-assistant { position: static; grid-row: 1; }
 }
 @media (max-width: 1050px) {
   .support-home-grid { grid-template-columns: minmax(0, 1fr); }
