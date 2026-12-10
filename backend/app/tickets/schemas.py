@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 EvidenceVersion = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 DraftRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 SupportReplyAction = Literal['reply', 'progress', 'complete', 'close']
+ReplyTargetStatus = Literal["待买家补充", "核实中", "待买家确认", "已关闭"]
 
 
 class TicketSummary(BaseModel):
@@ -126,6 +127,7 @@ class PublishFeedback(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
     evidence_version: EvidenceVersion | None = None
     draft_revision: DraftRevision | None = None
+    expected_status: ReplyTargetStatus | None = None
 
 
 class TicketMessage(BaseModel):
@@ -261,12 +263,29 @@ class SaveStaffReplyDraft(BaseModel):
     edit_sequence: int = Field(gt=0, le=2**31 - 1)
 
 
+class CloseFollowUpResolution(BaseModel):
+    """记录关闭时如何处理本次确认所见的剩余内部待办。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+    action: Literal["cancel", "explain"]
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 class SupportMessage(TicketMessage):
     """客服提交的回复及其状态操作，附带审核时的证据版本。"""
 
     action: SupportReplyAction
     evidence_version: EvidenceVersion | None = None
     draft_revision: DraftRevision | None = None
+    expected_status: ReplyTargetStatus | None = None
+    follow_up_resolution: CloseFollowUpResolution | None = None
+
+    @model_validator(mode="after")
+    def check_follow_up_resolution(self) -> "SupportMessage":
+        """待办处置只能随关闭提交，且必须绑定客服核对过的证据版本。"""
+        if self.follow_up_resolution and (self.action != "close" or self.evidence_version is None):
+            raise ValueError("关闭时处理待办必须附带已确认的工单版本。")
+        return self
 
 
 class VerificationNote(BaseModel):
@@ -306,6 +325,8 @@ class VerificationTaskView(BaseModel):
     result: str | None
     completed_at: str | None
     completed_by: TicketStaff | None
+    disposition: TicketEventView | None = None
+    disposition_by: TicketStaff | None = None
 
 
 class VerificationRecordView(BaseModel):

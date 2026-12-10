@@ -130,6 +130,8 @@ export interface VerificationTask {
   result: string | null
   completed_at: string | null
   completed_by: TicketStaff | null
+  disposition: TicketEvent | null
+  disposition_by: TicketStaff | null
 }
 
 export interface VerificationRecord {

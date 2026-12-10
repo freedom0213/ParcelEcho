@@ -29,7 +29,7 @@ def test_ticket_workflow_enforces_turns_and_keeps_read_state(tmp_path):
         assert [event["kind"] for event in first["events"]] == ["submitted", "buyer_message"]
         assert stranger.get(detail).status_code == 404
 
-        reply = {"text": "请说明破损范围。", "action": "reply"}
+        reply = {"text": "请说明破损范围。", "action": "reply", "expected_status": "待买家补充"}
         assert buyer.post(detail + "/messages", json={"text": "补充"}).status_code == 409
         assert support.post(staff + "/messages", json=reply).status_code == 409
         assert support.post(staff + "/claim").json()["status"] == "待核实"
@@ -49,7 +49,9 @@ def test_ticket_workflow_enforces_turns_and_keeps_read_state(tmp_path):
 
         assert buyer.post(detail + "/messages", json={"text": "外箱右上角破损。"}).json()["status"] == "核实中"
         assert buyer.post(detail + "/messages", json={"text": "重复补充"}).status_code == 409
-        complete = support.post(staff + "/messages", json={"text": "已核实并处理。", "action": "complete"})
+        complete = support.post(staff + "/messages", json={
+            "text": "已核实并处理。", "action": "complete", "expected_status": "待买家确认",
+        })
         assert complete.json()["status"] == "待买家确认"
         assert buyer.post(detail + "/messages", json={"text": "仍有问题"}).status_code == 409
         assert buyer.post(detail + "/read", json={"event_id": event_id}).status_code == 204

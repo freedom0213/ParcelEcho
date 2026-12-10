@@ -771,8 +771,44 @@ def test_verification_follow_up_tracks_each_note_and_reads_legacy_records(client
     assert support.post(endpoint + f"/{plain['events'][-1]['id']}/complete", json=result).status_code == 409
     finished = support.post(endpoint + f"/{legacy}/complete", json=result).json()
     assert finished["pending_follow_up_ids"] == [second]
-    assert support.post(path + "/messages", json={"action": "close", "text": "结束当前工单。"}).is_success
+
+    message = {"action": "close", "text": "已完成本次处理，工单现已关闭。", "expected_status": "已关闭"}
+    rejected = support.post(path + "/messages", json=message)
+    assert rejected.status_code == 409 and rejected.json()["detail"]["code"] == "close_follow_ups_pending"
+    resolution = {"action": "explain", "reason": "后续由承运方通过交接登记继续跟进。"}
+    stale = {**message, "evidence_version": finished["evidence_version"], "follow_up_resolution": resolution}
+    added = support.post(endpoint, json={"source": "仓库", "findings": "已查到出库记录。",
+                                        "tasks": [{"text": "补存出库单"}]}).json()
+    new_task, = added["verification_records"][-1]["tasks"]
+    response = support.post(path + "/messages", json=stale)
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "ticket_evidence_changed"
+    assert support.get(path).json() == added
+    current = {**stale, "evidence_version": added["evidence_version"]}
+    mismatch = support.post(path + "/messages", json={**current, "expected_status": "核实中"})
+    assert mismatch.status_code == 409 and mismatch.json()["detail"]["code"] == "reply_target_changed"
+
+    closed = support.post(path + "/messages", json=current).json()
+    assert closed["status"] == "已关闭"
+    task, = closed["verification_records"][-1]["tasks"]
+    assert task["id"] == new_task["id"] and task["completed_at"] is None
+    assert task["disposition"]["text"] == resolution["reason"] and task["disposition"]["outcome"] == "explain"
+    assert task["disposition_by"] == closed["assignee"]
+    legacy_disposition, = (event for event in closed["events"] if event["kind"] == "verification_follow_up_disposition")
+    assert legacy_disposition["source_report_id"] == second
+    assert legacy_disposition["text"] == resolution["reason"]
+    assert support.post(path + "/messages", json=current).status_code == 409
+    assert support.get(path).json() == closed
     assert support.post(endpoint + f"/{second}/complete", json=result).status_code == 409
+    public = f"/api/buyer/tickets/{ticket_id}"
+    buyer_view = buyer.get(public)
+    assert resolution["reason"] not in buyer_view.text
+    assert [event["kind"] for event in buyer_view.json()["events"][-2:]] == ["reply", "closed"]
+    assert buyer.post(public + "/reopen", json={"text": "需要再核对。"}).is_success
+    reopened = support.post(path + "/reopen", json={"approve": True, "text": "继续核实。"}).json()
+    assert reopened["pending_follow_up_ids"] == []
+    assert reopened["verification_records"][-1]["tasks"] == [task]
+    assert support.post(path + f"/verification-tasks/{task['id']}/complete",
+                        json={"text": resolution["reason"]}).status_code == 409
     row = next(row for row in support.get("/api/support/tickets").json() if row["id"] == ticket_id)
     assert row["pending_follow_up_count"] == 0
 

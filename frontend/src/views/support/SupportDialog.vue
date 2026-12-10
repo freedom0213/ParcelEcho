@@ -8,7 +8,7 @@ import DialogFooter from '../../components/tailadmin/ui/dialog/DialogFooter.vue'
 import DialogHeader from '../../components/tailadmin/ui/dialog/DialogHeader.vue'
 import DialogTitle from '../../components/tailadmin/ui/dialog/DialogTitle.vue'
 
-defineProps<{ title: string; wide?: boolean; nested?: boolean; ticket?: boolean; description?: string }>()
+defineProps<{ title: string; wide?: boolean; nested?: boolean; ticket?: boolean; description?: string; closeLabel?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
 
@@ -32,7 +32,7 @@ function restoreFocus(event: Event) {
       <div class="support-dialog-body"><slot /></div>
       <DialogFooter class="support-dialog-foot border-t border-gray-100">
         <slot name="actions" />
-        <DialogClose as-child><Button variant="outline">关闭</Button></DialogClose>
+        <DialogClose as-child><Button variant="outline">{{ closeLabel ?? '关闭' }}</Button></DialogClose>
       </DialogFooter>
     </DialogContent>
   </Dialog>

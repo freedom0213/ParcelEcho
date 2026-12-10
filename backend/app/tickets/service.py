@@ -15,7 +15,8 @@ from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
 from .models import (PUBLIC_TICKET_EVENT_KINDS, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
                      TicketForm, TicketRead, VerificationRecord, VerificationTask)
-from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CreateTicket, PublishFeedback,
+from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CloseFollowUpResolution,
+                      CreateTicket, PublishFeedback,
                       ReopenDecision, SupportMessage, SupportTicket, SupportTicketSummary, TicketDraft, TicketEventView,
                       RecentTicketAssignment, SaveStaffReplyDraft, StaffReplyDraftView, TicketAccess,
                       TicketAssignmentView, TicketNotification, TicketPriority,
@@ -31,6 +32,8 @@ CLOSED = "已关闭"
 REOPENABLE = {WAITING_BUYER, RESOLVED, CLOSED}
 NOTIFICATIONS = {"reply": "客服已回复", "completed": "工单已处理完成", "closed": "工单已关闭",
                  "reopened": "工单已重新开启", "reopen_rejected": "重新开启申请已审核"}
+REPLY_TARGET_STATUS = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
+                       "complete": WAITING_BUYER, "close": CLOSED}
 
 
 def _append(db: Session, ticket: Ticket, kind: str, message: str, *,
@@ -421,6 +424,38 @@ def decide_reopen(db: Session, user: Account, ticket_id: int, data: ReopenDecisi
     return support_detail(db, user, ticket_id, preview=True)
 
 
+def _require_reply_target(expected: str | None, target: str) -> None:
+    """确认真正的目标状态与客服看到的状态一致。"""
+    if expected is not None and expected != target:
+        raise HTTPException(409, {"code": "reply_target_changed", "message": "发布后的工单状态已变化，请刷新后重新确认。"})
+
+
+def _resolve_follow_ups_on_close(db: Session, ticket: Ticket, user: Account, events: list[TicketEvent],
+                                 resolution: CloseFollowUpResolution | None) -> None:
+    """将未完成的旧待办与结构化待办一起处置，保留内部历史。"""
+    notes = [event for event in events if event.follow_up_pending]
+    tasks = db.scalars(select(VerificationTask).where(
+        VerificationTask.ticket_id == ticket.id, VerificationTask.result_event_id.is_(None),
+    )).all()
+    if not notes and not tasks:
+        return
+    if resolution is None:
+        raise HTTPException(409, {"code": "close_follow_ups_pending", "message": "工单仍有未完成的跟进事项，请先处理再关闭。"})
+
+    # 关闭和处置共用一个事务。内部事件不会进入买家的公开时间线。
+    for note in notes:
+        note.outcome = "follow_up_disposed"
+        _append(db, ticket, "verification_follow_up_disposition", resolution.reason,
+                outcome=resolution.action, report_id=note.id)
+    if tasks:
+        disposition = _append(db, ticket, "verification_task_disposition", resolution.reason,
+                              outcome=resolution.action)
+        db.flush()
+        for task in tasks:
+            task.result_event_id = disposition.id
+            task.completed_by_id = user.id
+
+
 def support_message(db: Session, user: Account, ticket_id: int, data: SupportMessage) -> SupportTicket:
     """核对回复依据后发布公开消息，并执行客服选择的状态操作。"""
     require_role(user, "support")
@@ -429,7 +464,9 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
     _require_assignee(user, ticket)
     if ticket.status != IN_PROGRESS:
         raise HTTPException(409, "当前工单不开放客服留言")
-    with_evidence = data.action == "progress" or data.evidence_version or data.draft_revision
+    target = REPLY_TARGET_STATUS[data.action]
+    _require_reply_target(data.expected_status, target)
+    with_evidence = data.action in {"progress", "close"} or data.evidence_version or data.draft_revision
     events = repository.ticket_events(db, ticket.id) if with_evidence else []
     draft = _validated_reply_draft(db, user, ticket, data, events)
     if data.action == "progress":
@@ -438,10 +475,11 @@ def support_message(db: Session, user: Account, ticket_id: int, data: SupportMes
             _clear_published_draft(draft)
             db.commit()
             return support_detail(db, user, ticket_id, preview=True)
-    if draft is None and data.evidence_version:
+    if data.evidence_version and (draft is None or data.follow_up_resolution):
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
-    ticket.status = {"reply": WAITING_MESSAGE, "progress": IN_PROGRESS,
-                     "complete": WAITING_BUYER, "close": CLOSED}[data.action]
+    if data.action == "close":
+        _resolve_follow_ups_on_close(db, ticket, user, events, data.follow_up_resolution)
+    ticket.status = target
     _append(db, ticket, "reply", data.text, outcome=data.action)
     if data.action in {"complete", "close"}:
         _append(db, ticket, "completed" if data.action == "complete" else "closed",
@@ -533,8 +571,8 @@ def complete_verification_task(db: Session, user: Account, ticket_id: int, task_
         raise HTTPException(404, "找不到对应的跟进事项。")
     if task.result_event_id is not None:
         saved = db.get(TicketEvent, task.result_event_id)
-        if saved is None or saved.text != result:
-            raise HTTPException(409, "该事项已完成，请刷新工单查看结果。")
+        if saved is None or saved.kind != "verification_task_result" or saved.text != result:
+            raise HTTPException(409, "该事项已处理，请刷新工单查看结果。")
     else:
         if ticket.status in {RESOLVED, CLOSED}:
             raise HTTPException(409, "已结束的工单无法提交跟进结果。")
@@ -567,11 +605,15 @@ def _verification_records(db: Session, ticket: Ticket, events: list[TicketEvent]
                        .outerjoin(Account, Account.id == VerificationTask.completed_by_id)
                        .where(VerificationTask.ticket_id == ticket.id).order_by(VerificationTask.id))
     for task, staff in tasks:
-        result = event_by_id.get(task.result_event_id)
+        outcome = event_by_id.get(task.result_event_id)
+        result = outcome if outcome and outcome.kind == "verification_task_result" else None
+        disposition = outcome if outcome and outcome.kind == "verification_task_disposition" else None
         by_note[task.note_id].tasks.append(VerificationTaskView(
             id=task.id, text=task.text, due_at=task.due_at, result=result.text if result else None,
             completed_at=result.occurred_at if result else None,
-            completed_by=TicketStaff.model_validate(staff) if staff else None,
+            completed_by=TicketStaff.model_validate(staff) if result and staff else None,
+            disposition=TicketEventView.model_validate(disposition) if disposition else None,
+            disposition_by=TicketStaff.model_validate(staff) if disposition and staff else None,
         ))
     return list(by_note.values())
 
@@ -708,10 +750,9 @@ def publish_feedback(db: Session, user: Account, ticket_id: int, data: PublishFe
         raise HTTPException(409, "请先选择本工单的核实反馈并填写回复")
     if draft is None and data.evidence_version:
         require_current_evidence(data.evidence_version, evidence_version(db, ticket, events))
-    if report.outcome == "found":
-        ticket.status = WAITING_BUYER
-    else:
-        ticket.status = WAITING_MESSAGE
+    target = WAITING_BUYER if report.outcome == "found" else WAITING_MESSAGE
+    _require_reply_target(data.expected_status, target)
+    ticket.status = target
     _append(db, ticket, "reply", message, outcome=report.outcome, report_id=report.id)
     if report.outcome == "found":
         _append(db, ticket, "completed", "客服已提交核实结果，等待买家确认。")

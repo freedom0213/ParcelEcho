@@ -264,7 +264,9 @@ def test_handoff_lifecycle(tmp_path, monkeypatch):
             assert report["kind"] == "station_report"
             assert report["id"] not in [e["id"] for e in buyer.get("/api/orders/PE-1001/tickets").json()[0]["events"]]
             assert report["id"] not in [e["id"] for e in buyer.get(buyer_detail).json()["events"]]
-            payload = {"report_id": report["id"], "text": f"客服发布 {outcome}"}
+            payload = {"report_id": report["id"], "text": f"客服发布 {outcome}", "expected_status": status}
+            mismatch = support.post(detail + "/feedback", json={**payload, "expected_status": "核实中"})
+            assert mismatch.status_code == 409 and mismatch.json()["detail"]["code"] == "reply_target_changed"
             result = support.post(detail + "/feedback", json=payload).json()
             assert result["status"] == status
             assert support.post(detail + "/feedback", json=payload).json() == result

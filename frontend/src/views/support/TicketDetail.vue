@@ -9,6 +9,7 @@ import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
+import SupportDialog from './SupportDialog.vue'
 import TicketProgress from './TicketProgress.vue'
 import { useRequest, type Source } from './knowledge'
 import { useStaffReplyDraft } from './useStaffReplyDraft'
@@ -90,6 +91,22 @@ const replyActions = {
 }
 const replyActionOptions = (Object.keys(replyActions) as (keyof typeof replyActions)[])
   .map(value => ({ value, label: replyActions[value] }))
+const replyTargetStatus = {
+  reply: '待买家补充', progress: '核实中', complete: '待买家确认', close: '已关闭',
+} as const satisfies Record<SupportReplyAction, string>
+const followUpResolutionOptions = [
+  { value: 'cancel', label: '取消剩余待办' },
+  { value: 'explain', label: '说明剩余待办的处理去向' },
+]
+const publishPreview = ref<{
+  text: string; action: SupportReplyAction; reportId?: number; evidenceVersion: string; currentStatus: string
+  followUps: { key: string; text: string }[]
+}>()
+const followUpResolution = ref<'cancel' | 'explain' | ''>('')
+const followUpReason = ref('')
+const publishError = ref('')
+const canConfirmPublish = computed(() => publishPreview.value && !pending.value
+  && (!publishPreview.value.followUps.length || Boolean(followUpResolution.value && followUpReason.value.trim())))
 const reopenOptions = [
   { value: 'approve', label: '批准重新开启' },
   { value: 'reject', label: '拒绝申请' },
@@ -182,14 +199,15 @@ const verificationNotes = computed(() => {
   const records = new Map(ticket.value?.verification_records.map(record => [record.note_id, record]))
   const results = new Map<number, TicketEvent>()
   for (const event of events) {
-    if (event.kind === 'verification_follow_up_result' && event.source_report_id != null) {
+    if (['verification_follow_up_result', 'verification_follow_up_disposition'].includes(event.kind)
+      && event.source_report_id != null) {
       results.set(event.source_report_id, event)
     }
   }
   return events.filter(event => event.kind === 'verification_note').map(note => {
     const record = records.get(note.id)
     const tasks = (record?.tasks ?? []).filter(task => followUpFilter.value === 'all'
-      || (!task.completed_at && (followUpFilter.value === 'pending' || isDue(task.due_at))))
+      || (!task.completed_at && !task.disposition && (followUpFilter.value === 'pending' || isDue(task.due_at))))
     const legacyPending = ticket.value?.pending_follow_up_ids.includes(note.id)
     return { note, record, result: results.get(note.id), tasks,
       visible: followUpFilter.value === 'all' || tasks.length > 0
@@ -204,10 +222,14 @@ const latestBuyerUpdate = computed(() => {
   if (latest?.kind === 'buyer_message' && messages.length === 1 && latest.text === ticket.value?.question) return
   return latest
 })
-const replyMode = computed(() => {
+const effectiveReplyAction = computed(() => {
   const report = readyReports.value.find(item => item.id === selected.value)
-  return report ? replyActions[report.outcome === 'found' ? 'complete' : 'reply'] : replyActions[replyAction.value]
+  return report ? (report.outcome === 'found' ? 'complete' : 'reply') : replyAction.value
 })
+const replyMode = computed(() => replyActions[effectiveReplyAction.value])
+const canPreviewPublish = computed(() => Boolean(ticket.value?.can_process && ticket.value.status === '核实中'
+  && !pending.value && draftReady.value && !draftSaveConflict.value && !needsDraftReview.value
+  && !unavailableDraftReport.value && draft.value.trim()))
 const suggestedReply = computed(() => {
   const report = readyReports.value.find(item => item.id === selected.value)
   if (!report || ticket.value?.status !== '核实中') return ''
@@ -395,9 +417,38 @@ async function saveOwnership(action: 'claim' | 'assignment' | 'priority') {
   }
 }
 
+function openPublishPreview() {
+  const current = ticket.value
+  if (!canPreviewPublish.value || !current) return
+  const action = effectiveReplyAction.value
+  const followUps = action === 'close' ? [
+    ...current.events.filter(event => current.pending_follow_up_ids.includes(event.id)).map(event => ({
+      key: 'note-' + event.id, text: event.text.split('\n待跟进 · ').at(-1) ?? event.text,
+    })),
+    ...current.verification_records.flatMap(record => record.tasks
+      .filter(task => !task.completed_at && !task.disposition)
+      .map(task => ({ key: 'task-' + task.id, text: task.text }))),
+  ] : []
+  publishPreview.value = { text: draft.value.trim(), action, reportId: selected.value,
+    evidenceVersion: draftEvidenceVersion.value ?? current.evidence_version,
+    currentStatus: current.status, followUps }
+  followUpResolution.value = ''
+  followUpReason.value = ''
+  publishError.value = ''
+}
+
+async function showPendingFollowUps() {
+  publishPreview.value = undefined
+  followUpFilter.value = 'pending'
+  followUpEditor.value = undefined
+  activeSection.value = 'verification'
+  await nextTick()
+  document.getElementById('ticket-panel-verification')?.focus()
+}
+
 async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification' | 'complete-follow-up') {
   if (pending.value || (action === 'feedback' && (!draftReady.value || needsDraftReview.value
-    || unavailableDraftReport.value || draftSaveConflict.value))) return
+    || unavailableDraftReport.value || draftSaveConflict.value || !canConfirmPublish.value))) return
   if (action === 'verification' && (!verificationSource.value || !verification.value.findings.trim())) return
   pending.value = true
   error.value = ''
@@ -405,12 +456,22 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
   const hadReadyReports = readyReports.value.length > 0
   try {
     if (action === 'feedback') {
-      if (!await replyStore.flush() || !replyStore.revision.value || !draft.value.trim()) return
-      const data = { text: draft.value.trim(), evidence_version: draftEvidenceVersion.value,
-        draft_revision: replyStore.revision.value }
-      ticket.value = selected.value
-        ? await api<SupportTicket>(path + '/feedback', { ...data, report_id: selected.value })
-        : await api<SupportTicket>(path + '/messages', { ...data, action: replyAction.value })
+      const preview = publishPreview.value
+      if (!preview) return
+      publishError.value = ''
+      if (!await replyStore.flush() || !replyStore.revision.value) {
+        publishPreview.value = undefined
+        return
+      }
+      const data = { text: preview.text, evidence_version: preview.evidenceVersion,
+        draft_revision: replyStore.revision.value, expected_status: replyTargetStatus[preview.action] }
+      ticket.value = preview.reportId
+        ? await api<SupportTicket>(path + '/feedback', { ...data, report_id: preview.reportId })
+        : await api<SupportTicket>(path + '/messages', { ...data, action: preview.action,
+          follow_up_resolution: preview.followUps.length && followUpResolution.value
+            ? { action: followUpResolution.value, reason: followUpReason.value.trim() } : undefined,
+        })
+      publishPreview.value = undefined
       await replyStore.clearPublished()
     } else if (action === 'reopen') {
       ticket.value = await api<SupportTicket>(path + '/reopen', { approve: reopenDecision.value === 'approve', text: reopenText.value.trim() })
@@ -460,6 +521,7 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
     return ticket.value
   } catch (cause) {
     if (action === 'feedback' && cause instanceof ApiError && cause.code === 'ticket_evidence_changed') {
+      publishPreview.value = undefined
       evidenceConflict.value = true
       reviewedDraftVersion.value = undefined
       evidenceReview.value = undefined
@@ -468,7 +530,19 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
       const button = draftRecheckButton.value?.$el as HTMLElement | undefined
       button?.focus()
     } else if (action === 'feedback' && cause instanceof ApiError && cause.code === 'reply_draft_conflict') {
+      publishPreview.value = undefined
       replyStore.showConflict(cause.message)
+    } else if (action === 'feedback' && publishPreview.value) {
+      publishError.value = cause instanceof Error ? cause.message : '发布失败，请重试。'
+      if (cause instanceof ApiError && ['close_follow_ups_pending', 'reply_target_changed',
+        'ticket_assigned_elsewhere', 'ticket_unassigned'].includes(cause.code ?? '')) {
+        error.value = publishError.value
+        publishPreview.value = undefined
+        try {
+          ticket.value = await api<SupportTicket>(path)
+          updatedTicket.value = ticket.value
+        } catch { /* 保留原有发布提示。 */ }
+      }
     } else {
       error.value = cause instanceof Error ? cause.message : '工单操作失败'
       if (cause instanceof ApiError && ['ticket_assigned_elsewhere', 'ticket_unassigned'].includes(cause.code ?? '')) {
@@ -485,6 +559,7 @@ watch(() => ticket.value?.priority, value => { if (value) priorityChoice.value =
 watch(() => ticket.value?.can_process, allowed => {
   if (allowed) return
   assistantOpen.value = false
+  publishPreview.value = undefined
   investigationOpen.value = false
   evidenceReview.value = undefined
   generated.value = undefined
@@ -562,7 +637,7 @@ onMounted(() => request())
       <section class="support-card support-detail-card">
         <h2>买家可见的处理进度</h2>
         <TicketProgress :events="published" />
-        <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="request('feedback')">
+        <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="openPublishPreview">
           <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
             :options="reportOptions" :disabled="pending || generating || !draftReady" />
           <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
@@ -572,7 +647,7 @@ onMounted(() => request())
             <p role="status">之前选用的驿站反馈已不可发布，请重新选择回复依据。</p>
             <Button type="button" variant="outline" size="sm" :disabled="pending" @click="selected = undefined">改为直接回复</Button>
           </div>
-          <label for="support-reply">给买家的回复
+          <label for="support-reply">{{ effectiveReplyAction === 'close' ? '给买家的关闭理由' : '给买家的回复' }}
             <textarea id="support-reply" ref="replyInput" v-model="replyText" maxlength="1500" rows="4"
               :disabled="pending || !draftReady" @blur="replyStore.flush()"></textarea>
           </label>
@@ -599,8 +674,7 @@ onMounted(() => request())
             <Button v-else ref="draftRecheckButton" type="button" variant="outline" size="sm" :disabled="pending || checking || generating"
               @click="recheckDraft">重新核对当前依据</Button>
           </div>
-          <Button type="submit" :disabled="pending || !draftReady || draftSaveConflict || needsDraftReview
-            || unavailableDraftReport || !draft.trim()">发布回复</Button>
+          <Button type="submit" :disabled="!canPreviewPublish">预览并确认{{ effectiveReplyAction === 'close' ? '关闭' : '发布' }}</Button>
         </form>
         <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
         <form v-else-if="ticket.can_process && ticket.reopen_pending" @submit.prevent="request('reopen')">
@@ -792,7 +866,9 @@ onMounted(() => request())
             <p v-if="record?.reference" class="ticket-reply">材料来源 · {{ record.reference }}</p>
             <small v-if="note.outcome === 'follow_up_completed'">已跟进</small>
             <div v-if="result">
-              <small>跟进结果 · {{ ticketTime(result.occurred_at) }}</small>
+              <small>{{ result.kind === 'verification_follow_up_disposition'
+                ? (result.outcome === 'cancel' ? '关闭时已取消' : '关闭时已说明处理去向') : '跟进结果' }}
+                · {{ ticketTime(result.occurred_at) }}</small>
               <p class="ticket-reply">{{ result.text }}</p>
             </div>
             <Button v-if="!followUpEditor && canCompleteFollowUp && ticket.pending_follow_up_ids.includes(note.id)"
@@ -801,12 +877,19 @@ onMounted(() => request())
             <ul v-if="tasks.length" class="ticket-follow-up-list">
               <li v-for="task in tasks" :key="task.id">
                 <p class="ticket-reply">{{ task.text }}</p>
-                <small v-if="task.due_at">预计跟进 {{ ticketTime(task.due_at) }}<template v-if="!task.completed_at && isDue(task.due_at)"> · 已到期</template></small>
+                <small v-if="task.due_at">预计跟进 {{ ticketTime(task.due_at) }}<template v-if="!task.completed_at && !task.disposition && isDue(task.due_at)"> · 已到期</template></small>
                 <template v-if="task.completed_at">
                   <small>已完成 · {{ ticketTime(task.completed_at) }}
                     <template v-if="task.completed_by"> · {{ task.completed_by.display_name }}</template>
                   </small>
                   <p class="ticket-reply">跟进结果 · {{ task.result }}</p>
+                </template>
+                <template v-else-if="task.disposition">
+                  <small>{{ task.disposition.outcome === 'cancel' ? '关闭时已取消' : '关闭时已说明处理去向' }}
+                    · {{ ticketTime(task.disposition.occurred_at) }}
+                    <template v-if="task.disposition_by"> · {{ task.disposition_by.display_name }}</template>
+                  </small>
+                  <p class="ticket-reply">内部说明 · {{ task.disposition.text }}</p>
                 </template>
                 <template v-else>
                   <small>待跟进 · 负责人 {{ ticket.assignee?.display_name ?? '待分配' }}</small>
@@ -904,6 +987,39 @@ onMounted(() => request())
   </article>
   <InvestigationDialog v-if="investigationOpen && ticket?.investigation_id" nested
     :ticket-id="id" @close="investigationOpen = false" />
+  <SupportDialog v-if="publishPreview" :title="publishPreview.action === 'close' ? '确认关闭工单' : '确认发布回复'"
+    close-label="返回编辑" @close="!pending && (publishPreview = undefined)">
+    <div class="publish-preview">
+      <p>发布后状态 <strong>{{ replyTargetStatus[publishPreview.action] }}</strong>
+        <small v-if="publishPreview.currentStatus === replyTargetStatus[publishPreview.action]" class="muted">（保持当前状态）</small>
+      </p>
+      <div>
+        <h3>以下内容买家可见</h3>
+        <p class="ticket-reply publish-preview-message">{{ publishPreview.text }}</p>
+      </div>
+      <p v-if="publishPreview.action === 'close'">关闭后将结束本次处理。买家如有异议，可申请重新开启。</p>
+      <section v-if="publishPreview.followUps.length" class="draft-review" aria-labelledby="close-follow-ups">
+        <h3 id="close-follow-ups">还有 {{ publishPreview.followUps.length }} 项未完成跟进</h3>
+        <ul class="close-follow-up-list">
+          <li v-for="item in publishPreview.followUps" :key="item.key">{{ item.text }}</li>
+        </ul>
+        <div class="resource-fields">
+          <Button type="button" variant="outline" size="sm" :disabled="pending" @click="showPendingFollowUps">返回跟进并逐项完成</Button>
+          <StaffSelect v-model="followUpResolution" label="剩余待办处理方式" placeholder="请选择处理方式"
+            :options="followUpResolutionOptions" :disabled="pending" />
+          <label v-if="followUpResolution">处理说明（仅客服可见）
+            <textarea v-model="followUpReason" rows="3" maxlength="1000" :disabled="pending"></textarea>
+          </label>
+        </div>
+      </section>
+      <p v-if="publishError" role="alert">{{ publishError }}</p>
+    </div>
+    <template #actions>
+      <Button type="button" :disabled="!canConfirmPublish" @click="request('feedback')">
+        {{ pending ? '正在提交…' : publishPreview.action === 'close' ? '确认发布并关闭' : '确认发布' }}
+      </Button>
+    </template>
+  </SupportDialog>
 </template>
 
 <style scoped>
@@ -919,4 +1035,8 @@ textarea { resize:vertical; }
 .evidence-review > button { margin-top: 8px; }
 .draft-review { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .draft-review p { margin: 0 0 8px; }
+.publish-preview { display: grid; gap: 12px; }
+.publish-preview :is(h3, p) { margin: 0; }
+.publish-preview .publish-preview-message { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.close-follow-up-list { padding-left: 20px; margin: 8px 0 12px; overflow-wrap: anywhere; }
 </style>
