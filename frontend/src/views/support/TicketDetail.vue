@@ -9,7 +9,10 @@ import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import DialogOverlay from '../../components/tailadmin/ui/dialog/DialogOverlay.vue'
-import StaffLoading from './StaffLoading.vue'
+import DeskIcon from './DeskIcon.vue'
+import DeskSpinner from './DeskSpinner.vue'
+import { useDeskRefresh } from './useDeskRefresh'
+import './case.css'
 import StaffSelect from './StaffSelect.vue'
 import SupportDialog from './SupportDialog.vue'
 import TicketProgress from './TicketProgress.vue'
@@ -668,22 +671,22 @@ onMounted(() => {
   void request().then(() => checkPublicationReceipt())
 })
 onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssistant))
+const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.value)
 </script>
 
 <template>
   <article class="support-page staff-ticket">
     <header class="staff-ticket-head">
       <div>
-        <RouterLink class="staff-return" :to="{ path: '/manage/tickets', query: route.query }">← 返回工单列表</RouterLink>
-        <h1>{{ ticket?.title || '工单 #' + id }}</h1>
-        <div class="staff-ticket-meta" v-if="ticket">
-          <span class="ticket-badge" :data-tone="ticketTone(ticket.status)">{{ ticket.status }}</span>
-          <span>工单 #{{ ticket.id }}</span><span>{{ ticket.order_number }}</span><span>{{ ticket.issue_type }}</span>
-          <span>负责人 · {{ ticket.assignee?.display_name ?? '未分配' }}</span><span>优先级 · {{ ticket.priority }}</span>
+        <div class="case-path">
+          <RouterLink :to="{ path: '/manage/tickets', query: route.query }">工单</RouterLink>
+          <DeskIcon name="right" /> #{{ id }}
+          <span v-if="ticket" :data-state="ticketTone(ticket.status)">{{ ticket.status }}</span>
         </div>
+        <h1 v-if="ticket">{{ ticket.title }}</h1>
       </div>
       <div class="staff-ticket-actions">
-        <Button variant="outline" :disabled="pending" @click="request()">刷新工单</Button>
+        <button class="square" title="刷新工单" :disabled="pending || refreshing" @click="refresh"><DeskIcon name="refresh" /></button>
         <Button v-if="ticket?.can_assign" variant="outline" :disabled="pending" :aria-expanded="assignmentOpen"
           @click="openAssignment">{{ ticket.assignee ? '转派工单' : '分配工单' }}</Button>
         <Button v-if="ticket?.can_claim" :disabled="pending" @click="saveOwnership('claim')">领取工单</Button>
@@ -693,6 +696,8 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
         <Button v-if="ticket?.can_process && ticket.status === '待核实'" :disabled="pending" @click="request('start')">开始核实</Button>
       </div>
     </header>
+    <DeskSpinner v-if="refreshing || (pending && !ticket)" />
+    <div v-show="!refreshing">
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <section v-if="ticket?.can_process && pendingPublicationId && !publishPreview" class="support-card support-detail-card"
       aria-label="待确认的发布">
@@ -708,7 +713,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
     <Transition name="staff-tab">
       <p v-if="notice" class="staff-notice" role="status">{{ notice }}</p>
     </Transition>
-    <StaffLoading v-if="pending && !ticket" label="正在加载工单…" />
+
     <section v-if="ticket?.can_assign && assignmentOpen" class="support-card support-detail-card" aria-label="分配工单">
       <form class="resource-fields" @submit.prevent="saveOwnership('assignment')">
         <StaffSelect v-model="assignmentTarget" label="接手客服" placeholder="请选择接手客服" :disabled="pending"
@@ -719,9 +724,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
         </Button>
       </form>
     </section>
-    <p v-if="ticket && !ticket.can_process" class="muted">
-      {{ ticket.can_claim ? '领取后即可核实、记录进展和回复买家。' : '当前为只读预览。' }}
-    </p>
+
     <div v-if="ticket" class="support-detail staff-ticket-grid" :class="{ 'with-assistant': assistantOpen && !assistantNarrow }"
       :style="{ '--assistant-width': assistantWidth + 'px' }">
       <div class="support-detail-main">
@@ -738,7 +741,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
       <section v-show="activeSection === 'progress'" id="ticket-panel-progress" class="staff-ticket-panel"
         role="tabpanel" aria-labelledby="ticket-tab-progress" tabindex="0">
       <section class="support-card support-detail-card">
-        <h2>买家反馈 <small>{{ ticket.issue_type }}</small></h2>
+        <h2>买家反馈</h2>
         <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
         <template v-if="latestBuyerUpdate">
           <h3 class="buyer-update-title">{{ latestBuyerUpdate.kind === 'reopen_requested' ? '申请重新开启' : '买家最新补充' }}
@@ -748,7 +751,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
         </template>
       </section>
       <section class="support-card support-detail-card">
-        <h2>买家可见的处理进度</h2>
+        <h2>公开进展</h2>
         <TicketProgress :events="published" :publications="ticket.reply_publications" />
         <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="openPublishPreview">
           <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
@@ -902,6 +905,10 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
       </section>
       <section v-show="activeSection === 'verification'" id="ticket-panel-verification" class="staff-ticket-panel"
         role="tabpanel" aria-labelledby="ticket-tab-verification" tabindex="0">
+      <p v-if="!ticket.can_process && account?.role !== 'admin'" class="muted">
+        {{ ticket.can_claim ? '领取工单后可查看内部核实记录与跟进事项。' : '当前账号无权查看此工单的内部记录。' }}
+      </p>
+      <template v-else>
       <section v-if="showPriority || ticket.assignments.length" class="support-card support-detail-card">
         <h2>工单归属与优先级</h2>
         <form v-if="showPriority" class="resource-fields" @submit.prevent="saveOwnership('priority')">
@@ -1029,8 +1036,23 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
           </li>
         </ul>
       </section>
+      </template>
       </section>
       </div>
+      <aside v-if="!assistantOpen || assistantNarrow" class="case-info" aria-label="工单信息">
+        <h2>工单信息</h2>
+        <dl>
+          <dt>问题类型</dt><dd>{{ ticket.issue_type }}</dd>
+          <dt>负责人</dt><dd>{{ ticket.assignee?.display_name || '未分配' }}</dd>
+          <dt>优先级</dt><dd>{{ ticket.priority }}</dd>
+          <dt>订单</dt><dd><RouterLink :to="'/manage/orders/' + encodeURIComponent(ticket.order_number)"><DeskIcon name="orders" />{{ ticket.order_number }}</RouterLink></dd>
+          <dt>运单</dt><dd>
+            <RouterLink v-if="ticket.parcel_id" :to="'/manage/parcels/' + ticket.parcel_id"><DeskIcon name="parcels" />{{ ticket.tracking_number || '查看物流' }}</RouterLink>
+            <template v-else>{{ ticket.tracking_number || '暂无记录' }}</template>
+          </dd>
+        </dl>
+        <p v-if="!ticket.can_process" class="muted">{{ ticket.can_claim ? '领取后可核实并回复买家。' : '当前为只读预览。' }}</p>
+      </aside>
       <DialogRoot v-if="ticket.can_process" :open="assistantDrawerOpen" :unmount-on-hide="false"
         @update:open="open => { if (!open) void closeAssistant() }">
       <Teleport :to="assistantDrawerHost ?? 'body'" :disabled="!assistantNarrow || !assistantDrawerHost">
@@ -1114,6 +1136,7 @@ onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssista
         </DialogContent>
       </DialogPortal>
       </DialogRoot>
+    </div>
     </div>
   </article>
   <InvestigationDialog v-if="investigationOpen && ticket?.investigation_id" nested
