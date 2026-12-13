@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { DialogContent, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { account, api, ApiError, ticketTime, type ReplyPublication, type SupportTicket, type TicketEvent,
   type TicketPriority, type TicketStaff, type SupportReplyAction, type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
-import DialogOverlay from '../../components/tailadmin/ui/dialog/DialogOverlay.vue'
 import DeskIcon from './DeskIcon.vue'
 import DeskSpinner from './DeskSpinner.vue'
 import { useDeskRefresh } from './useDeskRefresh'
@@ -21,12 +19,6 @@ import { useStaffReplyDraft } from './useStaffReplyDraft'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
-const sections = [
-  { id: 'progress', label: '问题与进展' },
-  { id: 'evidence', label: '订单与物流证据' },
-  { id: 'verification', label: '内部核实与跟进' },
-] as const
-const activeSection = ref<(typeof sections)[number]['id']>('progress')
 const ticket = ref<SupportTicket>()
 const assignmentOpen = ref(false)
 const assignmentCandidates = ref<TicketStaff[]>([])
@@ -82,15 +74,19 @@ const reopenDecision = ref<'approve' | 'reject'>('approve')
 const pending = ref(false)
 const error = ref('')
 const notice = ref('')
-const assistantOpen = ref(false)
-const assistantMedia = window.matchMedia('(max-width: 1080px)')
-const assistantNarrow = ref(assistantMedia.matches)
-const assistantDrawerOpen = computed(() => assistantNarrow.value && assistantOpen.value)
-const assistantDrawerHost = ref<HTMLElement>()
 const investigationOpen = ref(false)
 const assistantMode = ref<'investigate' | 'draft'>('draft')
-const assistantWidth = ref(360)
-const assistantToggle = ref<InstanceType<typeof Button>>()
+const assistantWidth = ref(385)
+const helper = ref<HTMLDetailsElement>()
+function resizeTools(width: number) {
+  assistantWidth.value = Math.min(490, Math.max(320, Math.round(width)))
+}
+function dragTools(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement
+  if (!handle.hasPointerCapture(event.pointerId)) return
+  resizeTools(handle.parentElement!.getBoundingClientRect().right - event.clientX)
+}
+const internalOpen = ref(false)
 const replyInput = ref<HTMLTextAreaElement>()
 const evidenceHeading = ref<HTMLHeadingElement>()
 const draftRecheckButton = ref<InstanceType<typeof Button>>()
@@ -244,6 +240,11 @@ const latestBuyerUpdate = computed(() => {
   if (latest?.kind === 'buyer_message' && messages.length === 1 && latest.text === ticket.value?.question) return
   return latest
 })
+// Show the original buyer message and latest update once, above the editor.
+const firstMessage = computed(() => published.value.find(event => event.kind === 'buyer_message'))
+const history = computed(() => published.value.filter(event =>
+  event.id !== latestBuyerUpdate.value?.id &&
+  !(event.id === firstMessage.value?.id && event.text === ticket.value?.question)))
 const effectiveReplyAction = computed(() => {
   const report = readyReports.value.find(item => item.id === selected.value)
   return report ? (report.outcome === 'found' ? 'complete' : 'reply') : replyAction.value
@@ -258,33 +259,9 @@ const suggestedReply = computed(() => {
   return ('您好，关于您反馈的包裹问题，驿站核实结果如下：' + report.text.replace(/^模拟驿站反馈：/, '')).slice(0, 1500)
 })
 
-async function closeAssistant() {
-  assistantOpen.value = false
-  await nextTick()
-  const button = assistantToggle.value?.$el as HTMLElement | undefined
-  button?.focus()
-}
-
-function resizeAssistant(event: MediaQueryListEvent) {
-  assistantNarrow.value = event.matches
-}
-
 async function focusReplyEditor() {
-  if (assistantNarrow.value) assistantOpen.value = false
-  activeSection.value = 'progress'
   await nextTick()
   replyInput.value?.focus()
-}
-
-async function moveTab(event: KeyboardEvent, index: number) {
-  const destinations: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: sections.length - 1 }
-  const offset = destinations[event.key]
-  if (offset === undefined) return
-  event.preventDefault()
-  const section = sections[(offset + sections.length) % sections.length]!
-  activeSection.value = section.id
-  await nextTick()
-  document.getElementById('ticket-tab-' + section.id)?.focus()
 }
 
 async function useSuggestedReply() {
@@ -348,7 +325,6 @@ function checkEvidence() {
 async function recheckDraft() {
   if (supportsEvidenceReview.value) {
     await checkEvidence()
-    activeSection.value = 'evidence'
     await nextTick()
     if (canConfirmDraft.value) evidenceHeading.value?.focus()
     return
@@ -362,7 +338,6 @@ async function keepReviewedDraft() {
   reviewedDraftVersion.value = undefined
   evidenceConflict.value = false
   void replyStore.flush()
-  activeSection.value = 'progress'
   await nextTick()
   replyInput.value?.focus()
 }
@@ -372,8 +347,11 @@ function draftFromEvidence() {
   clearDraftInvestigation()
   const report = readyReports.value.find(item => item.id === review.station_report?.id)
   selected.value = report?.id
+  if (helper.value) {
+    helper.value.open = true
+    helper.value.scrollIntoView({ block: 'nearest' })
+  }
   replyAction.value = review.next_step
-  assistantOpen.value = true
   assistantMode.value = 'draft'
   return generate()
 }
@@ -510,7 +488,6 @@ function closePublishPreview() {
 }
 
 async function focusPublishedReply() {
-  activeSection.value = 'progress'
   await nextTick()
   document.getElementById('ticket-event-' + publicationReceipt.value?.event_id)?.focus()
 }
@@ -519,7 +496,7 @@ async function showPendingFollowUps() {
   publishPreview.value = undefined
   followUpFilter.value = 'pending'
   followUpEditor.value = undefined
-  activeSection.value = 'verification'
+  internalOpen.value = true
   await nextTick()
   document.getElementById('ticket-panel-verification')?.focus()
 }
@@ -652,8 +629,10 @@ async function request(action?: 'start' | 'feedback' | 'reopen' | 'verification'
 }
 watch(() => ticket.value?.priority, value => { if (value) priorityChoice.value = value })
 watch(() => ticket.value?.can_process, allowed => {
-  if (allowed) return
-  assistantOpen.value = false
+  if (allowed) {
+    assistantMode.value = ticket.value?.issue_type === '签收核实' ? 'investigate' : 'draft'
+    return
+  }
   publishPreview.value = undefined
   publishAttempt.value = undefined
   publicationReceipt.value = undefined
@@ -667,10 +646,8 @@ watch(() => ticket.value?.can_process, allowed => {
   reopenText.value = ''
 })
 onMounted(() => {
-  assistantMedia.addEventListener('change', resizeAssistant)
   void request().then(() => checkPublicationReceipt())
 })
-onBeforeUnmount(() => assistantMedia.removeEventListener('change', resizeAssistant))
 const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.value)
 </script>
 
@@ -681,18 +658,20 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
         <div class="case-path">
           <RouterLink :to="{ path: '/manage/tickets', query: route.query }">工单</RouterLink>
           <DeskIcon name="right" /> #{{ id }}
+          <span v-if="ticket">{{ ticket.issue_type }}</span>
           <span v-if="ticket" :data-state="ticketTone(ticket.status)">{{ ticket.status }}</span>
         </div>
         <h1 v-if="ticket">{{ ticket.title }}</h1>
+        <div v-if="ticket" class="case-meta">
+          <span><DeskIcon name="user" />{{ ticket.assignee?.display_name || '未分配' }}</span>
+          <span>{{ ticket.priority }}优先级</span>
+        </div>
       </div>
       <div class="staff-ticket-actions">
         <button class="square" title="刷新工单" :disabled="pending || refreshing" @click="refresh"><DeskIcon name="refresh" /></button>
         <Button v-if="ticket?.can_assign" variant="outline" :disabled="pending" :aria-expanded="assignmentOpen"
           @click="openAssignment">{{ ticket.assignee ? '转派工单' : '分配工单' }}</Button>
         <Button v-if="ticket?.can_claim" :disabled="pending" @click="saveOwnership('claim')">领取工单</Button>
-        <Button v-if="ticket?.can_process" ref="assistantToggle" variant="outline" class="staff-ai-button" :aria-expanded="assistantOpen"
-          :aria-haspopup="assistantNarrow ? 'dialog' : undefined" aria-controls="ticket-assistant"
-          @click="assistantOpen = !assistantOpen">{{ assistantOpen ? '收起 AI 助手' : '打开 AI 助手' }}</Button>
         <Button v-if="ticket?.can_process && ticket.status === '待核实'" :disabled="pending" @click="request('start')">开始核实</Button>
       </div>
     </header>
@@ -725,23 +704,10 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
       </form>
     </section>
 
-    <div v-if="ticket" class="support-detail staff-ticket-grid" :class="{ 'with-assistant': assistantOpen && !assistantNarrow }"
-      :style="{ '--assistant-width': assistantWidth + 'px' }">
-      <div class="support-detail-main">
-      <div class="staff-ticket-tabs" role="tablist" aria-label="工单详情">
-        <button v-for="(section, index) in sections" :id="'ticket-tab-' + section.id" :key="section.id" type="button"
-          role="tab" :aria-selected="activeSection === section.id" :aria-controls="'ticket-panel-' + section.id"
-          :tabindex="activeSection === section.id ? 0 : -1" @click="activeSection = section.id" @keydown="moveTab($event, index)">
-          {{ section.label }}
-          <span v-if="section.id === 'verification' && pendingFollowUpCount" class="staff-follow-up-count">
-            {{ pendingFollowUpCount }} 项待跟进
-          </span>
-        </button>
-      </div>
-      <section v-show="activeSection === 'progress'" id="ticket-panel-progress" class="staff-ticket-panel"
-        role="tabpanel" aria-labelledby="ticket-tab-progress" tabindex="0">
-      <section class="support-card support-detail-card">
-        <h2>买家反馈</h2>
+
+    <div v-if="ticket" class="case-work" :style="{ '--tool-width': assistantWidth + 'px' }">
+      <section class="case-question">
+        <h2>买家反馈 <small v-if="firstMessage && firstMessage.text === ticket.question">{{ ticketTime(firstMessage.occurred_at) }}</small></h2>
         <p class="ticket-reply">{{ ticket.question || '暂无关联调查中的买家反馈。' }}</p>
         <template v-if="latestBuyerUpdate">
           <h3 class="buyer-update-title">{{ latestBuyerUpdate.kind === 'reopen_requested' ? '申请重新开启' : '买家最新补充' }}
@@ -750,60 +716,72 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
           <p class="ticket-reply">{{ latestBuyerUpdate.text }}</p>
         </template>
       </section>
-      <section class="support-card support-detail-card">
-        <h2>公开进展</h2>
-        <TicketProgress :events="published" :publications="ticket.reply_publications" />
-        <form v-if="ticket.can_process && ticket.status === '核实中'" @submit.prevent="openPublishPreview">
-          <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
-            :options="reportOptions" :disabled="pending || generating || !draftReady" />
-          <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
-            :options="replyActionOptions" :disabled="pending || generating || !draftReady" />
-          <p v-else-if="!unavailableDraftReport" class="muted">发布后将{{ replyMode }}。</p>
-          <div v-if="unavailableDraftReport" class="draft-review">
-            <p role="status">之前选用的驿站反馈已不可发布，请重新选择回复依据。</p>
-            <Button type="button" variant="outline" size="sm" :disabled="pending" @click="selected = undefined">改为直接回复</Button>
+      <div class="case-divider" role="separator" aria-orientation="vertical" aria-label="调整核实工具宽度"
+        tabindex="0" aria-valuemin="320" aria-valuemax="490" :aria-valuenow="assistantWidth"
+        @pointerdown="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
+        @pointermove="dragTools" @keydown.left.prevent="resizeTools(assistantWidth + 10)"
+        @keydown.right.prevent="resizeTools(assistantWidth - 10)" @dblclick="resizeTools(385)" />
+      <aside class="case-tools" aria-label="核实工具">
+        <details v-if="ticket.can_process" ref="helper" open class="case-ai">
+          <summary>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+              <path d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 0 13Q9 12 10 3M19 0Q19 5 24 5Q19 6 19 11Q18 6 13 5Q18 5 19 0"/>
+            </svg>
+            AI 助手 <small>仅客服可见</small><DeskIcon name="down" />
+          </summary>
+          <div v-if="ticket.issue_type === '签收核实'" class="support-filters" role="group" aria-label="助手操作">
+            <Button v-if="ticket.issue_type === '签收核实'" :variant="assistantMode === 'investigate' ? 'default' : 'outline'" size="xs"
+              :aria-pressed="assistantMode === 'investigate'" @click="assistantMode = 'investigate'">AI 签收调查</Button>
+            <Button :variant="assistantMode === 'draft' ? 'default' : 'outline'" size="xs"
+              :aria-pressed="assistantMode === 'draft'" @click="assistantMode = 'draft'">回复草稿</Button>
           </div>
-          <label for="support-reply">{{ effectiveReplyAction === 'close' ? '给买家的关闭理由' : '给买家的回复' }}
-            <textarea id="support-reply" ref="replyInput" v-model="replyText" maxlength="1500" rows="4"
-              :disabled="pending || !draftReady" @blur="replyStore.flush()"></textarea>
-          </label>
-          <small v-if="draftStatus" class="muted" role="status">{{ draftStatus }}</small>
-          <div v-if="draftLoadError || draftSaveError" class="draft-review">
-            <p role="alert">{{ draftLoadError || draftSaveError }}</p>
-            <Button v-if="draftLoadError" type="button" variant="outline" size="sm" @click="replyStore.restore">重新读取草稿</Button>
-            <template v-else>
-              <Button v-if="draftSaveConflict" type="button" variant="outline" size="sm" :disabled="draftSaving"
-                @click="replyStore.resolveConflict">用当前内容覆盖保存</Button>
-              <Button v-else type="button" variant="outline" size="sm" :disabled="draftSaving"
-                @click="replyStore.flush">重试保存</Button>
-              <Button type="button" variant="outline" size="sm" :disabled="draftSaving"
-                @click="replyStore.discardUnsaved">放弃本次未保存的修改</Button>
+          <SignatureInvestigationPanel v-if="ticket.issue_type === '签收核实'" v-show="assistantMode === 'investigate'"
+            :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :active="assistantMode === 'investigate'"
+            :pending="pending || generating" :can-draft="draftReady && ticket.status === '核实中'" :draft-occupied="Boolean(draft.trim())"
+            @draft="draftFromInvestigation" @refresh="request()" />
+          <div v-if="ticket.investigation_id" class="staff-source-summary">
+            <p v-if="ticket.evidence?.待核实"><strong>来源调查待核实</strong> · {{ ticket.evidence.待核实 }}</p>
+            <Button variant="outline" size="xs" @click="investigationOpen = true">查看来源调查</Button>
+          </div>
+          <template v-if="assistantMode === 'draft'">
+            <form v-if="ticket.status === '核实中'" class="resource-fields" @submit.prevent="generate">
+              <p class="muted">回复方式 · {{ replyMode }}</p>
+              <template v-if="draftInvestigation">
+                <p v-if="staleDraftInvestigation" class="muted" role="status">该调查的证据已更新，请重新调查后再起草。</p>
+                <p v-else class="muted">起草依据 · 本次签收调查</p>
+                <Button v-if="staleDraftInvestigation" type="button" variant="outline" size="xs"
+                  :disabled="pending" @click="assistantMode = 'investigate'">返回签收调查</Button>
+                <Button v-else type="button" variant="ghost" size="xs" :disabled="generating"
+                  @click="clearDraftInvestigation">改用常规起草</Button>
+              </template>
+              <label>起草要求（选填）<textarea placeholder="补充语气、重点或需要说明的内容…" v-model="instruction" rows="2" maxlength="1200" /></label>
+              <Button type="submit" size="sm" :disabled="generating || pending || staleDraftInvestigation">
+                {{ generating ? '正在整理工单…' : '生成处理建议与草稿' }}
+              </Button>
+            </form>
+            <p v-else class="muted">工单进入核实中后可以生成回复草稿。</p>
+            <p v-if="generationError" class="error" role="alert">{{ generationError }}</p>
+            <section v-if="generated" aria-live="polite">
+              <template v-if="generated.reply.review">
+                <h3>处理建议 <small>仅客服可见</small></h3>
+                <p class="ticket-reply">{{ generated.reply.review }}</p>
+              </template>
+              <h3>给买家的回复草稿</h3>
+              <p class="ticket-reply">{{ generated.reply.draft }}</p>
+              <details v-if="generated.reply.sources.length"><summary class="support-button small">引用资料（{{ generated.reply.sources.length }}）</summary>
+                <p v-for="source in generated.reply.sources" :key="source.chunk_id">{{ source.title }} · v{{ source.version }} · 片段 {{ source.position }}</p>
+              </details>
+              <Button size="sm" variant="outline" :disabled="Boolean(insertionHint) || pending" @click="insertGenerated">填入回复框</Button>
+              <p v-if="insertionHint" class="muted">{{ insertionHint }}</p>
+            </section>
+            <template v-if="suggestedReply">
+              <h3>驿站反馈模板</h3>
+              <p class="ticket-reply">{{ suggestedReply }}</p>
+              <Button size="sm" :disabled="!draftReady || pending || Boolean(draft.trim())" @click="useSuggestedReply">填入回复框</Button>
+              <p v-if="draft.trim()" class="muted">回复框已有内容，可在回复框内继续编辑。</p>
             </template>
-          </div>
-          <div v-if="needsDraftReview" class="draft-review">
-            <p role="status">工单进展或物流证据已更新，已保留你编辑的回复。</p>
-            <template v-if="canConfirmDraft">
-              <p>请对照最新记录检查回复，确认后可继续发布。</p>
-              <Button type="button" variant="outline" size="sm" :disabled="pending || checking"
-                @click="keepReviewedDraft">已核对，保留此稿</Button>
-            </template>
-            <Button v-else ref="draftRecheckButton" type="button" variant="outline" size="sm" :disabled="pending || checking || generating"
-              @click="recheckDraft">重新核对当前依据</Button>
-          </div>
-          <Button type="submit" :disabled="!canPreviewPublish">预览并确认{{ effectiveReplyAction === 'close' ? '关闭' : '发布' }}</Button>
-        </form>
-        <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
-        <form v-else-if="ticket.can_process && ticket.reopen_pending" @submit.prevent="request('reopen')">
-          <StaffSelect v-model="reopenDecision" label="重新开启审核" :options="reopenOptions" :disabled="pending" />
-          <label for="reopen-decision">审核说明
-            <textarea id="reopen-decision" v-model="reopenText" maxlength="1500" rows="3" :disabled="pending"></textarea>
-          </label>
-          <Button type="submit" :disabled="pending || !reopenText.trim()">提交审核结果</Button>
-        </form>
-      </section>
-      </section>
-      <section v-show="activeSection === 'evidence'" id="ticket-panel-evidence" class="staff-ticket-panel"
-        role="tabpanel" aria-labelledby="ticket-tab-evidence" tabindex="0">
+          </template>
+        </details>
       <section class="support-card support-detail-card">
         <div class="evidence-heading">
           <h2>订单与物流</h2>
@@ -900,11 +878,64 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
             <p><b>待核实</b> · {{ ticket.evidence.待核实 }}</p>
           </details>
         </template>
-        <Button v-if="ticket.can_process && ticket.investigation_id" variant="outline" size="sm" @click="investigationOpen = true">查看买家端 AI 调查记录</Button>
       </section>
-      </section>
-      <section v-show="activeSection === 'verification'" id="ticket-panel-verification" class="staff-ticket-panel"
-        role="tabpanel" aria-labelledby="ticket-tab-verification" tabindex="0">
+      </aside>
+      <div class="case-handling">
+        <p v-if="!ticket.can_process" class="muted">{{ ticket.can_claim ? '领取后可核实并回复买家。' : '当前为只读预览。' }}</p>
+        <form v-if="ticket.can_process && ticket.status === '核实中'" class="case-compose" @submit.prevent="openPublishPreview">
+          <StaffSelect v-if="readyReports.length" v-model="reportChoice" label="依据的反馈"
+            :options="reportOptions" :disabled="pending || generating || !draftReady" />
+          <StaffSelect v-if="!selected" v-model="replyAction" label="处理方式"
+            :options="replyActionOptions" :disabled="pending || generating || !draftReady" />
+          <p v-else-if="!unavailableDraftReport" class="muted">发布后将{{ replyMode }}。</p>
+          <div v-if="unavailableDraftReport" class="draft-review">
+            <p role="status">之前选用的驿站反馈已不可发布，请重新选择回复依据。</p>
+            <Button type="button" variant="outline" size="sm" :disabled="pending" @click="selected = undefined">改为直接回复</Button>
+          </div>
+          <label class="reply-entry" for="support-reply">{{ effectiveReplyAction === 'close' ? '给买家的关闭理由' : '给买家的回复' }}
+            <textarea id="support-reply" ref="replyInput" v-model="replyText" maxlength="1500" rows="5" placeholder="输入买家可见的回复…"
+              :disabled="pending || !draftReady" @blur="replyStore.flush()"></textarea>
+          </label>
+          <small v-if="draftStatus" class="muted" role="status">{{ draftStatus }}</small>
+          <div v-if="draftLoadError || draftSaveError" class="draft-review">
+            <p role="alert">{{ draftLoadError || draftSaveError }}</p>
+            <Button v-if="draftLoadError" type="button" variant="outline" size="sm" @click="replyStore.restore">重新读取草稿</Button>
+            <template v-else>
+              <Button v-if="draftSaveConflict" type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.resolveConflict">用当前内容覆盖保存</Button>
+              <Button v-else type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.flush">重试保存</Button>
+              <Button type="button" variant="outline" size="sm" :disabled="draftSaving"
+                @click="replyStore.discardUnsaved">放弃本次未保存的修改</Button>
+            </template>
+          </div>
+          <div v-if="needsDraftReview" class="draft-review">
+            <p role="status">工单进展或物流证据已更新，已保留你编辑的回复。</p>
+            <template v-if="canConfirmDraft">
+              <p>请对照最新记录检查回复，确认后可继续发布。</p>
+              <Button type="button" variant="outline" size="sm" :disabled="pending || checking"
+                @click="keepReviewedDraft">已核对，保留此稿</Button>
+            </template>
+            <Button v-else ref="draftRecheckButton" type="button" variant="outline" size="sm" :disabled="pending || checking || generating"
+              @click="recheckDraft">重新核对当前依据</Button>
+          </div>
+          <Button type="submit" :disabled="!canPreviewPublish">预览并确认{{ effectiveReplyAction === 'close' ? '关闭' : '发布' }}</Button>
+        </form>
+        <p v-else-if="ticket.status === '待买家补充'" class="muted">等待买家留言，收到补充后可以继续回复。</p>
+        <form v-else-if="ticket.can_process && ticket.reopen_pending" @submit.prevent="request('reopen')">
+          <StaffSelect v-model="reopenDecision" label="重新开启审核" :options="reopenOptions" :disabled="pending" />
+          <label for="reopen-decision">审核说明
+            <textarea id="reopen-decision" v-model="reopenText" maxlength="1500" rows="3" :disabled="pending"></textarea>
+          </label>
+          <Button type="submit" :disabled="pending || !reopenText.trim()">提交审核结果</Button>
+        </form>
+        <section v-if="history.length" class="case-history">
+          <h2>公开进展</h2>
+          <TicketProgress :events="history" :publications="ticket.reply_publications" />
+        </section>
+        <details id="ticket-panel-verification" :open="internalOpen" tabindex="-1"
+          @toggle="internalOpen = ($event.target as HTMLDetailsElement).open">
+          <summary>内部核实与跟进 <small v-if="pendingFollowUpCount">{{ pendingFollowUpCount }} 项待跟进</small><DeskIcon name="down" /></summary>
       <p v-if="!ticket.can_process && account?.role !== 'admin'" class="muted">
         {{ ticket.can_claim ? '领取工单后可查看内部核实记录与跟进事项。' : '当前账号无权查看此工单的内部记录。' }}
       </p>
@@ -1037,105 +1068,8 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
         </ul>
       </section>
       </template>
-      </section>
+        </details>
       </div>
-      <aside v-if="!assistantOpen || assistantNarrow" class="case-info" aria-label="工单信息">
-        <h2>工单信息</h2>
-        <dl>
-          <dt>问题类型</dt><dd>{{ ticket.issue_type }}</dd>
-          <dt>负责人</dt><dd>{{ ticket.assignee?.display_name || '未分配' }}</dd>
-          <dt>优先级</dt><dd>{{ ticket.priority }}</dd>
-          <dt>订单</dt><dd><RouterLink :to="'/manage/orders/' + encodeURIComponent(ticket.order_number)"><DeskIcon name="orders" />{{ ticket.order_number }}</RouterLink></dd>
-          <dt>运单</dt><dd>
-            <RouterLink v-if="ticket.parcel_id" :to="'/manage/parcels/' + ticket.parcel_id"><DeskIcon name="parcels" />{{ ticket.tracking_number || '查看物流' }}</RouterLink>
-            <template v-else>{{ ticket.tracking_number || '暂无记录' }}</template>
-          </dd>
-        </dl>
-        <p v-if="!ticket.can_process" class="muted">{{ ticket.can_claim ? '领取后可核实并回复买家。' : '当前为只读预览。' }}</p>
-      </aside>
-      <DialogRoot v-if="ticket.can_process" :open="assistantDrawerOpen" :unmount-on-hide="false"
-        @update:open="open => { if (!open) void closeAssistant() }">
-      <Teleport :to="assistantDrawerHost ?? 'body'" :disabled="!assistantNarrow || !assistantDrawerHost">
-      <Transition name="staff-assistant" :css="!assistantNarrow">
-      <aside v-show="assistantOpen || (assistantNarrow && Boolean(assistantDrawerHost))"
-        id="ticket-assistant" class="support-card support-assistant staff-assistant"
-        :role="assistantNarrow ? 'presentation' : undefined" :aria-labelledby="assistantNarrow ? undefined : 'assistant-title'">
-        <header class="support-card-head">
-          <div>
-            <DialogTitle v-if="assistantNarrow">工单 AI 助手</DialogTitle>
-            <h2 v-else id="assistant-title">工单 AI 助手</h2>
-            <p>工单 #{{ ticket.id }} · {{ ticket.order_number }}</p>
-          </div>
-          <Button variant="ghost" size="icon-sm" :aria-label="assistantNarrow ? '关闭 AI 助手' : '收起 AI 助手'"
-            @click="closeAssistant">×</Button>
-        </header>
-        <div class="support-assistant-body">
-          <label v-if="!assistantNarrow" class="staff-assistant-width">面板宽度
-            <input v-model.number="assistantWidth" type="range" min="300" max="440" step="20">
-          </label>
-          <div class="support-filters" role="group" aria-label="助手操作">
-            <Button v-if="ticket.issue_type === '签收核实'" :variant="assistantMode === 'investigate' ? 'default' : 'outline'" size="xs"
-              :aria-pressed="assistantMode === 'investigate'" @click="assistantMode = 'investigate'">AI 签收调查</Button>
-            <Button :variant="assistantMode === 'draft' ? 'default' : 'outline'" size="xs"
-              :aria-pressed="assistantMode === 'draft'" @click="assistantMode = 'draft'">回复草稿</Button>
-          </div>
-          <SignatureInvestigationPanel v-if="ticket.issue_type === '签收核实'" v-show="assistantMode === 'investigate'"
-            :ticket-id="ticket.id" :evidence-version="ticket.evidence_version" :active="assistantOpen && assistantMode === 'investigate'"
-            :pending="pending || generating" :can-draft="draftReady && ticket.status === '核实中'" :draft-occupied="Boolean(draft.trim())"
-            @draft="draftFromInvestigation" @refresh="request()" />
-          <div v-if="ticket.investigation_id" class="staff-source-summary">
-            <p v-if="ticket.evidence?.待核实"><strong>来源调查待核实</strong> · {{ ticket.evidence.待核实 }}</p>
-            <Button variant="outline" size="xs" @click="investigationOpen = true">查看来源调查</Button>
-          </div>
-          <template v-if="assistantMode === 'draft'">
-            <form v-if="ticket.status === '核实中'" class="resource-fields" @submit.prevent="generate">
-              <p class="muted">当前回复方式 · {{ replyMode }}</p>
-              <template v-if="draftInvestigation">
-                <p v-if="staleDraftInvestigation" class="muted" role="status">该调查的证据已更新，请重新调查后再起草。</p>
-                <p v-else class="muted">起草依据 · 本次签收调查</p>
-                <Button v-if="staleDraftInvestigation" type="button" variant="outline" size="xs"
-                  :disabled="pending" @click="assistantMode = 'investigate'">返回签收调查</Button>
-                <Button v-else type="button" variant="ghost" size="xs" :disabled="generating"
-                  @click="clearDraftInvestigation">改用常规起草</Button>
-              </template>
-              <label>起草要求（选填）<textarea v-model="instruction" rows="2" maxlength="1200" /></label>
-              <Button type="submit" size="sm" :disabled="generating || pending || staleDraftInvestigation">
-                {{ generating ? '正在整理工单…' : '生成处理建议与草稿' }}
-              </Button>
-            </form>
-            <p v-else class="muted">工单进入核实中后可以生成回复草稿。</p>
-            <p v-if="generationError" class="error" role="alert">{{ generationError }}</p>
-            <section v-if="generated" aria-live="polite">
-              <template v-if="generated.reply.review">
-                <h3>处理建议 <small>仅客服可见</small></h3>
-                <p class="ticket-reply">{{ generated.reply.review }}</p>
-              </template>
-              <h3>给买家的回复草稿</h3>
-              <p class="ticket-reply">{{ generated.reply.draft }}</p>
-              <details v-if="generated.reply.sources.length"><summary class="support-button small">引用资料（{{ generated.reply.sources.length }}）</summary>
-                <p v-for="source in generated.reply.sources" :key="source.chunk_id">{{ source.title }} · v{{ source.version }} · 片段 {{ source.position }}</p>
-              </details>
-              <Button size="sm" variant="outline" :disabled="Boolean(insertionHint) || pending" @click="insertGenerated">填入回复框</Button>
-              <p v-if="insertionHint" class="muted">{{ insertionHint }}</p>
-            </section>
-            <template v-if="suggestedReply">
-              <h3>驿站反馈模板</h3>
-              <p class="ticket-reply">{{ suggestedReply }}</p>
-              <Button size="sm" :disabled="!draftReady || pending || Boolean(draft.trim())" @click="useSuggestedReply">填入回复框</Button>
-              <p v-if="draft.trim()" class="muted">回复框已有内容，可在回复框内继续编辑。</p>
-            </template>
-          </template>
-        </div>
-      </aside>
-      </Transition>
-      </Teleport>
-      <DialogPortal to=".staff-shell">
-        <DialogOverlay />
-        <DialogContent class="ticket-assistant-drawer" :aria-describedby="undefined">
-          <div ref="assistantDrawerHost" class="ticket-assistant-drawer-content" />
-        </DialogContent>
-      </DialogPortal>
-      </DialogRoot>
     </div>
     </div>
   </article>
@@ -1202,38 +1136,4 @@ textarea { resize:vertical; }
   color: #79480b;
   font-size: 12px;
 }
-.ticket-assistant-drawer {
-  position: fixed;
-  z-index: 101;
-  inset-block: 0;
-  inset-inline-end: 0;
-  inline-size: min(440px, calc(100% - 16px));
-  background: #f7f4fc;
-  box-shadow: -12px 0 36px #22213d26;
-}
-.ticket-assistant-drawer[data-state='open'] { animation: ticket-assistant-slide 220ms var(--staff-enter); }
-.ticket-assistant-drawer[data-state='closed'] { animation: ticket-assistant-slide 180ms ease-in reverse; }
-.ticket-assistant-drawer-content { height: 100%; }
-.ticket-assistant-drawer .staff-assistant {
-  position: static;
-  display: flex;
-  flex-direction: column;
-  max-height: 100%;
-  width: 100%;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.ticket-assistant-drawer .support-card-head {
-  flex: none;
-  padding-top: max(12px, env(safe-area-inset-top));
-}
-.ticket-assistant-drawer .support-card-head button { min-width: 44px; min-height: 44px; font-size: 20px; }
-.ticket-assistant-drawer .support-assistant-body {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
-}
-@keyframes ticket-assistant-slide { from { transform: translateX(100%); } to { transform: translateX(0); } }
 </style>
