@@ -1,0 +1,41 @@
+.desk .lookup-options { width: min(470px, calc(100vw - 24px)); }
+.lookup .lookup-options label { min-width: 0; }
+.lookup .lookup-options form { grid-template-columns: minmax(0,1fr); }
+.lookup .lookup-options input { font: inherit; }
+.lookup-empty { text-align: center; padding: 56px 0; color: var(--muted); }
+.desk .lookup-table { width: 100%; border-spacing: 0; border-collapse: separate; font-size: 13px; font-variant-numeric: tabular-nums; }
+.desk .lookup-table :is(th,td) { border: none; text-align: left; background: transparent; padding: 15px 12px; vertical-align: middle; overflow-wrap: anywhere; font-weight: 400; }
+.desk .lookup-table thead th { padding-block: 10px; color: var(--muted); white-space: nowrap; background: var(--soft); }
+.lookup-table thead th:first-child { border-radius: 7px 0 0 7px; }
+.lookup-table thead th:last-child { border-radius: 0 7px 7px 0; }
+.desk .lookup-table tbody :is(th,td) { border-bottom: 1px solid var(--line); }
+.desk .lookup-table tbody th { font-size: 14px; font-weight: 600; }
+.desk .lookup-table tbody tr:hover { background: var(--side); }
+.desk .lookup-table a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.desk .lookup-table .lookup-product { width: 30%; }
+.desk .lookup-product a { display: block; }
+.lookup-table small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; font-weight: 400; }
+.lookup-status,.lookup-action { white-space: nowrap; }
+.lookup-status .shipping-dot { margin-right: 7px; }
+.desk .lookup-table .lookup-action,.desk .lookup-table thead th:last-child { text-align: right; }
+.lookup-action a { vertical-align: middle; color: var(--muted); }
+.desk .lookup-action button { font-size: 13px; padding: 5px 10px; border: 1px solid var(--edge); margin-right: 5px; background: var(--staff-panel); }
+.desk .lookup-alert { color: light-dark(#a45112,#ffb57a); }
+.lookup-scan { width: 23%; }
+.lookup-table td.lookup-alert { max-width: 22em; }
+.desk .lookup-open { background: var(--staff-ink); color: var(--staff-panel); padding: 8px 14px; border-radius: 8px; text-decoration: none; }
+.desk .support-dialog:has(.order-sheet) { color: var(--staff-ink); background: var(--staff-panel); border-color: var(--line); }
+.desk .support-dialog:has(.order-sheet) :is(h2,h3,button) { color: var(--staff-ink); }
+.desk .support-dialog:has(.order-sheet) button { background: var(--staff-panel); border-color: var(--edge); }
+.desk .support-dialog:has(.order-sheet) :is(.support-dialog-foot,.support-dialog-body) { background: var(--staff-panel); border-color: var(--line); }
+@media (max-width: 1200px) and (min-width:861px), (max-width: 840px) {
+  .lookup-table,.lookup-table tbody { display:block; }
+  .lookup-table thead { display:none; }
+  .desk .lookup-table tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px 12px; padding:17px 0; border-bottom:1px solid var(--line); }
+  .desk .lookup-table tbody :is(th,td) { padding:0; width:auto; border:none; align-self:center; }
+  .desk .lookup-table tbody :is(td:nth-child(2),td:nth-child(4)) { text-align:right; }
+  .lookup-action { grid-column:2; grid-row:4; }
+  .lookup-count::before { content:'工单 '; }
+  .desk .lookup-table tbody .lookup-count { grid-row:4; grid-column:1; text-align:left; }
+  .lookup-table tbody td:nth-child(5) { grid-column:1 / -1; }
+}
