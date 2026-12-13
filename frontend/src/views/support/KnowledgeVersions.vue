@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { account, api, ticketTime } from '../../api/client'
 import DeskIcon from './DeskIcon.vue'
 import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
@@ -10,7 +11,13 @@ const props = defineProps<{ id: string }>()
 const path = computed(() => documents + '/' + props.id)
 const doc = ref<KnowledgeDoc>()
 const versions = ref<DocVersion[]>([])
-const confirmArchive = ref(false)
+const route = useRoute()
+const router = useRouter()
+const confirmArchive = computed(() => route.query.action === 'archive'
+  && account.value?.can_manage_configuration && doc.value && !doc.value.archived_at)
+function setArchiveOpen(open: boolean) {
+  void router.replace({ query: { ...route.query, action: open ? 'archive' : undefined } })
+}
 const page = ref(1)
 const more = ref(false)
 const { busy, error, run } = useRequest()
@@ -30,7 +37,7 @@ watch(path, () => { doc.value = undefined; void load() }, { immediate: true })
 function archive() {
   return run(async () => {
     doc.value = await api<KnowledgeDoc>(path.value + '/archive', {})
-    confirmArchive.value = false
+    setArchiveOpen(false)
   })
 }
 </script>
@@ -44,7 +51,7 @@ function archive() {
       <header class="kb-head">
         <h1>{{ doc.title }}</h1>
         <template v-if="account?.can_manage_configuration && !doc.archived_at">
-          <button class="kb-quiet" @click="confirmArchive = true">下架文档</button>
+          <button class="kb-quiet" @click="setArchiveOpen(true)">下架文档</button>
           <RouterLink class="kb-action" :to="library + '/' + id + '/import'">导入新版本</RouterLink>
         </template>
       </header>
@@ -74,7 +81,7 @@ function archive() {
         <button :disabled="busy || page === 1" @click="load(page - 1)">上一页</button>
         第 {{ page }} 页 <button :disabled="busy || !more" @click="load(page + 1)">下一页</button>
       </footer>
-      <SupportDialog v-if="confirmArchive" title="下架文档" @close="!busy && (confirmArchive = false)">
+      <SupportDialog v-if="confirmArchive" title="下架文档" @close="!busy && setArchiveOpen(false)">
         <p>下架《{{ doc.title }}》后，助手将停止检索这份文档。管理员仍可查阅所有版本。</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <template #actions><button class="kb-confirm danger" :disabled="busy" @click="archive">{{ busy ? '下架中…' : '确认下架' }}</button></template>

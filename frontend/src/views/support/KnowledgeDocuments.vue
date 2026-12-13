@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { account, api, ticketTime } from '../../api/client'
@@ -71,12 +72,30 @@ onMounted(load)
           <small aria-live="polite">{{ filtered.length }} 份文档</small>
         </div>
         <nav aria-label="文档目录">
-          <button v-for="doc in batch" :key="doc.id" :aria-current="current?.id === doc.id ? 'true' : undefined" @click="select(doc.id)">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14 3H5v18h14V8zM14 3v6h5M8 12h8m-8 4h6" />
-            </svg>
-            <span>{{ doc.title }}<small>{{ audienceName(doc.audience) }} · {{ doc.archived_at ? '已下架' : doc.active_version ? 'v' + doc.active_version : '待发布' }}</small></span>
-          </button>
+          <div v-for="doc in batch" :key="doc.id" class="kb-index-row">
+            <button class="kb-doc-select" :aria-current="current?.id === doc.id ? 'true' : undefined" @click="select(doc.id)">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 3H5v18h14V8zM14 3v6h5M8 12h8m-8 4h6" />
+              </svg>
+              <span>{{ doc.title }}<small>{{ audienceName(doc.audience) }} · {{ doc.archived_at ? '已下架' : doc.active_version ? 'v' + doc.active_version : '待发布' }}</small></span>
+            </button>
+            <DropdownMenuRoot v-if="admin">
+              <DropdownMenuTrigger class="kb-more" :aria-label="'管理文档 ' + doc.title"><span aria-hidden="true">···</span></DropdownMenuTrigger>
+              <DropdownMenuPortal to=".support-shell">
+                <DropdownMenuContent class="kb-doc-menu" align="end" :side-offset="6" :collision-padding="10">
+                  <DropdownMenuItem v-if="!doc.archived_at" as-child>
+                    <RouterLink :to="library + '/' + doc.id + '/import'">导入新版本</RouterLink>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem as-child>
+                    <RouterLink :to="library + '/' + doc.id">版本记录</RouterLink>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem v-if="!doc.archived_at" class="kb-menu-danger" as-child>
+                    <RouterLink :to="{ path: library + '/' + doc.id, query: { action: 'archive' } }">下架文档</RouterLink>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
+          </div>
         </nav>
         <footer v-if="pages > 1" class="kb-pager">
           <button :disabled="page <= 1" @click="page--; select()">上一页</button>{{ page }} / {{ pages }}

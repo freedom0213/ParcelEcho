@@ -40,11 +40,33 @@
 .kb-index .staff-select-label { position: absolute; clip-path: inset(50%); }
 .desk .kb-index button.staff-select-trigger { min-height: 30px; padding: 3px 6px; border: 0; font-size: 13px; color: var(--muted); }
 .kb-index nav { display: grid; gap: 3px; padding: 5px; margin: 4px -5px 0; }
-.desk .kb .kb-index nav button { padding: 11px 10px; gap: 10px; align-items: flex-start; justify-content: flex-start; text-align: left; font-weight: 500; }
+.desk .kb .kb-index .kb-doc-select { padding: 11px 10px; gap: 10px; align-items: flex-start; justify-content: flex-start; text-align: left; font-weight: 500; }
 .kb-index nav svg { flex: none; margin-top: 1px; color: var(--muted); }
 .kb-index nav small,.kb-log small { display: block; margin-top: 3px; }
-.desk .kb-index nav button:hover { background: var(--side); }
-.desk .kb-index nav button[aria-current] { background: var(--soft); font-weight: 600; }
+.desk .kb-index .kb-doc-select:hover { background: var(--side); }
+.desk .kb-index .kb-doc-select[aria-current] { background: var(--soft); font-weight: 600; }
+.kb-index-row { position: relative; min-width: 0; border-radius: 7px; }
+.desk .kb-index .kb-doc-select { width: 100%; }
+.desk .kb-index-row:has(.kb-more) .kb-doc-select { padding-right: 44px; }
+.desk .kb .kb-more {
+  position: absolute; top: 50%; right: 8px; transform: translateY(-50%);
+  width: 30px; height: 30px; font-size: 21px; font-weight: 700;
+  line-height: 1; letter-spacing: 1px; color: var(--muted);
+}
+.desk .kb .kb-more:is(:hover,[data-state=open]) { color: var(--staff-ink); background: var(--hover); }
+@media (hover:hover) and (pointer:fine) {
+  .kb-index-row:not(:hover,:focus-within) .kb-more:not([data-state=open]) { opacity: 0; }
+}
+.desk .kb-doc-menu {
+  z-index: 120; min-width: 145px; padding: 5px; border: 1px solid var(--edge);
+  border-radius: 9px; background: var(--staff-panel); box-shadow: 0 8px 22px #18243a1a;
+}
+.desk .kb-doc-menu a {
+  display: flex; align-items: center; min-height: 34px; padding: 6px 9px;
+  border-radius: 5px; color: var(--staff-ink); text-decoration: none; outline: none;
+}
+.desk .kb-doc-menu .kb-menu-danger { color: var(--danger); }
+.kb-doc-menu a[data-highlighted] { background: var(--hover); }
 .kb-index [aria-current] svg { color: var(--accent); }
 .kb-preview { width: 100%; max-width: 790px; min-width: 0; padding-top: 4px; }
 .desk .kb-preview h2 { margin: 14px 0 6px; font-size: 26px; font-weight: 700; }
