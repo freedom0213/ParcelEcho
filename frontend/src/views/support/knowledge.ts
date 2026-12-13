@@ -5,7 +5,7 @@ export const library = '/manage/knowledge/documents'
 export const prompts = '/support/prompts'
 export type Audience = 'support_internal' | 'buyer_public'
 export function audienceName(value: Audience) { return value === 'buyer_public' ? '买家公开' : '客服内部' }
-export interface KnowledgeDoc { id: number; title: string; audience: Audience; active_version: number | null; archived_at: string | null }
+export interface KnowledgeDoc { created_at: string; id: number; title: string; audience: Audience; active_version: number | null; archived_at: string | null }
 export interface DocVersion { version: number; filename: string; chunk_count: number; created_at: string; published_at: string | null }
 export interface ImportResult { document: KnowledgeDoc; version: DocVersion; reused: boolean }
 export interface Chunk { id: number; position: number; section_path: string[]; text: string }

@@ -1,54 +1,55 @@
 <script setup lang="ts">
-import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
-import { nextTick, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, watch } from 'vue'
 import { account, api } from '../../api/client'
-import Button from '../../components/tailadmin/ui/button/Button.vue'
-import { documents, pageSize, useRequest, type Chunk, type KnowledgeDoc } from './knowledge'
+import KnowledgeBreadcrumbs from './KnowledgeBreadcrumbs.vue'
+import KnowledgeReader from './KnowledgeReader.vue'
+import SupportDialog from './SupportDialog.vue'
+import { audienceName, documents, useRequest, type KnowledgeDoc } from './knowledge'
+
 const props = defineProps<{ id: string; version: string }>()
-const route = useRoute()
-const path = documents + '/' + props.id
-const versionPath = path + '/versions/' + props.version
 const doc = ref<KnowledgeDoc>()
-const chunks = ref<Chunk[]>([])
-const page = ref(1)
-const total = ref(0)
+const confirming = ref(false)
 const notice = ref('')
 const { busy, error, run } = useRequest()
-function load(next: number) {
-  return run(async () => {
-    const [metadata, batch] = await Promise.all([api<KnowledgeDoc>(path), api<{ total: number; items: Chunk[] }>(versionPath + '/chunks?limit=' + pageSize + '&offset=' + (next - 1) * pageSize)])
-    doc.value = metadata; chunks.value = batch.items; total.value = batch.total; page.value = next
-    await nextTick()
-    if (route.hash) document.getElementById(route.hash.slice(1))?.scrollIntoView({ block: 'center' })
-  })
+function load() {
+  return run(async () => { doc.value = await api<KnowledgeDoc>(documents + '/' + props.id) })
 }
-onMounted(() => load(Math.max(1, Number.parseInt(String(route.query.page)) || 1)))
+watch(() => props.id, () => { doc.value = undefined; void load() }, { immediate: true })
+watch(() => props.version, () => { notice.value = ''; confirming.value = false })
 function publish() {
   return run(async () => {
     if (!doc.value) return
-    doc.value = await api<KnowledgeDoc>(versionPath + '/publish', { expected_active_version: doc.value.active_version })
-    notice.value = '版本 v' + props.version + ' 已发布。'
+    doc.value = await api<KnowledgeDoc>(documents + '/' + props.id + '/versions/' + props.version + '/publish',
+      { expected_active_version: doc.value.active_version })
+    confirming.value = false
+    notice.value = '已发布 v' + props.version
   })
 }
 </script>
+
 <template>
-  <article class="support-page">
-    <KnowledgeBreadcrumbs current="预览切分" :document-id="id" />
-    <header class="support-page-head"><div><h1>预览切分</h1><p v-if="doc">{{ doc.title }} · v{{ version }} · 共 {{ total }} 个片段</p></div>
-      <div class="support-actions">
-        <Button v-if="account?.can_manage_configuration && doc && !doc.archived_at" :disabled="busy || doc.active_version === Number(version)" @click="publish">{{ doc.active_version === Number(version) ? '当前生效版本' : '发布此版本' }}</Button>
+  <article class="kb kb-focus">
+    <KnowledgeBreadcrumbs :current="'v' + version" :document-id="id" />
+    <template v-if="doc">
+      <header class="kb-head">
+        <h1>{{ doc.title }}</h1>
+        <button v-if="account?.can_manage_configuration && !doc.archived_at && doc.active_version !== Number(version)"
+          class="kb-action" @click="confirming = true">发布此版本</button>
+      </header>
+      <div class="kb-meta">{{ audienceName(doc.audience) }} · v{{ version }}
+        <span v-if="doc.archived_at">已下架</span>
+        <span v-else-if="doc.active_version === Number(version)" class="kb-state" data-state="live">当前生效版本</span>
+        <span v-else>未生效</span>
+        <span role="status">{{ notice }}</span>
       </div>
-    </header>
-    <p v-if="error" role="alert" class="error">{{ error }} <Button variant="outline" @click="load(page)">刷新预览</Button></p>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <section class="support-card"><h2 class="support-card-head">文档片段</h2>
-      <p v-if="!chunks.length && !error" class="support-message">{{ busy ? '正在读取片段…' : '本页没有片段。' }}</p>
-      <section v-for="chunk in chunks" :id="'chunk-' + chunk.id" :key="chunk.id" class="resource-entry">
-        <small>片段 {{ chunk.position }}</small><h3 v-if="chunk.section_path.length">{{ chunk.section_path.join(' / ') }}</h3><p class="resource-text">{{ chunk.text }}</p>
-      </section>
-      <footer v-if="page > 1 || total > pageSize" class="resource-pager"><Button variant="outline" size="sm" :disabled="busy || page === 1" @click="load(page - 1)">上一页</Button>
-        第 {{ page }} 页 <Button variant="outline" size="sm" :disabled="busy || page * pageSize >= total" @click="load(page + 1)">下一页</Button></footer>
-    </section>
+      <KnowledgeReader :id="id" :version="version" full />
+      <SupportDialog v-if="confirming" title="发布此版本" @close="!busy && (confirming = false)">
+        <p>将《{{ doc.title }}》v{{ version }} 发布为{{ audienceName(doc.audience) }}资料。<template v-if="doc.active_version">此操作会替换当前的 v{{ doc.active_version }}。</template></p>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <template #actions><button class="kb-confirm" :disabled="busy" @click="publish">{{ busy ? '发布中…' : '确认发布' }}</button></template>
+      </SupportDialog>
+    </template>
+    <p v-else-if="busy" role="status">正在读取文档…</p>
+    <p v-if="error && !confirming" role="alert" class="error">{{ error }} <button @click="load">重新读取</button></p>
   </article>
 </template>
