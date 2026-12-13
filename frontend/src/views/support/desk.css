@@ -106,3 +106,14 @@
 }
 .desk .public-progress-item[data-role=buyer] { --event-accent: light-dark(#97431f,#ffb594); }
 .desk .public-progress-item[data-role=support] { --event-accent: var(--staff-blue); }
+
+/* Color the direct label only, including selected values and menu options. */
+.desk :is(:has(> [data-shipping="待取件"]), :has(> .status-dot[data-tone=amber]), :has(> .priority-bars[data-level="普通"])) {
+  color: light-dark(#925c00,#f4bd4e);
+}
+.desk :is(:has(> [data-shipping="已签收"]), :has(> .status-dot[data-tone=green])) { color: light-dark(#07765d,#47d3ae); }
+.desk :is(:has(> [data-shipping="运输中"]), :has(> .status-dot[data-tone=blue])) { color: light-dark(#285cc3,#83acff); }
+.desk :is(:has(> [data-shipping="运输异常"]), :has(> .priority-bars[data-level="高"])) { color: light-dark(#bc3d21,#ff886e); }
+.desk :is(:has(> [data-shipping="派送中"]), :has(> .status-dot[data-tone=violet])) { color: light-dark(#7548b8,#bf9eff); }
+.desk :has(> [data-shipping="已揽收"]) { color: light-dark(#08757b,#69d6d9); }
+.desk :is(:has(> [data-shipping="待发货"]), :has(> [data-shipping="各包裹状态不同"]), :has(> .status-dot[data-tone=gray]), :has(> .priority-bars[data-level="低"])) { color: var(--muted); }

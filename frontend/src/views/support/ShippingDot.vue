@@ -7,7 +7,7 @@ const colors: Record<string, string> = {
 </script>
 
 <template>
-  <span v-if="colors[status]" class="shipping-dot" aria-hidden="true" :style="{ background: colors[status] }" />
+  <span v-if="colors[status]" class="shipping-dot" :data-shipping="status" aria-hidden="true" :style="{ background: colors[status] }" />
 </template>
 
 <style scoped>

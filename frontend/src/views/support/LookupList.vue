@@ -42,9 +42,11 @@ const draft = reactive<Record<string,string>>({})
 const open = ref(false)
 const invalid = ref('')
 const query = ref(field('q'))
+const pageOptions = [10, 20, 50].map(value => ({ value, label: value + ' 条／页' }))
+const pageSize = computed(() => pageOptions.find(o => o.value === Number(field('page_size')))?.value ?? 20)
 const page = computed(() => /^[1-9]\d{0,5}$/.test(field('page')) ? Number(field('page')) : 1)
 const endpoint = computed(() => {
-  const params = new URLSearchParams({page:String(page.value)})
+  const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) })
   for (const key of ['q', 'status', ...applied.value]) {
     const value = field(key)
     if (!value) continue
@@ -90,7 +92,7 @@ function reset() {
   clearTimeout(timer)
   open.value = false
   query.value = ''
-  void router.replace({query:{}})
+  void router.replace({query:{ page_size: field('page_size') || undefined }})
 }
 function description(key: string) {
   const options = key === exception ? alerts : key === 'has_ticket' ? binary : []
@@ -158,7 +160,9 @@ onScopeDispose(() => clearTimeout(timer))
       <p v-else class="lookup-empty">没有符合条件的{{ orders ? '订单' : '运单' }}</p>
       <footer class="inbox-pages">
         <span aria-live="polite">共 {{ result.total }} {{ orders ? '张订单' : '件包裹' }}</span>
-        <template v-if="pages > 1">
+        <template v-if="result.total">
+          <StaffSelect :model-value="pageSize" label="每页数量" :options="pageOptions"
+            @update:model-value="value => change({ page_size: String(value) })" />
           <button class="square" title="上一页" :disabled="result.page <= 1" @click="jump(result.page - 1)"><DeskIcon name="left" /></button>
           {{ result.page }} / {{ pages }}
           <button class="square" title="下一页" :disabled="result.page >= pages" @click="jump(result.page + 1)"><DeskIcon name="right" /></button>
