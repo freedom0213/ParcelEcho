@@ -13,18 +13,7 @@
 .ticket-rows .latest strong { color: light-dark(#ab4b14,#ffae87); }
 .ticket-rows :is(.latest,.numbers) { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .ticket-rows .state span,.ticket-rows .priority,.ticket-rows .actions { white-space: nowrap; }
-.ticket-rows .state span::before { content: ''; display: inline-block; border-radius: 50%; width: 8px; height: 8px; margin-right: 7px; background: var(--dot,var(--muted)); }
-.ticket-rows [data-tone=amber] { --dot: #eb941d; }
-.ticket-rows [data-tone=blue] { --dot: #5586f6; }
-.ticket-rows [data-tone=green] { --dot: #13ae8b; }
-.ticket-rows [data-tone=violet] { --dot: #a17be9; }
-.ticket-rows .priority span { display: inline-flex; align-items: end; gap: 2px; margin-right: 7px; color: #e3a334; }
-.ticket-rows .priority i { background: currentColor; width: 3px; height: 5px; }
-.ticket-rows .priority i:nth-child(2) { height: 9px; }
-.ticket-rows .priority i:last-child { height: 13px; }
-.ticket-rows [data-level=高] { color: #f16140; }
-.ticket-rows [data-level=低] { color: var(--muted); }
-.ticket-rows [data-level=低] i + i,.ticket-rows [data-level=普通] i:last-child { background: var(--edge); }
+.ticket-rows :is(.status-dot,.priority-bars) { margin-right: 7px; }
 .desk .ticket-rows .owner svg { width: 15px; margin-right: 5px; vertical-align: middle; color: var(--muted); }
 .desk .ticket-rows .actions,.desk .ticket-rows thead th:last-child { text-align: right; }
 .desk .ticket-rows .actions button { padding: 3px 10px; border: 1px solid var(--edge); border-radius: 6px; color: inherit; background: var(--staff-panel); font-size: 13px; min-height: 28px; }

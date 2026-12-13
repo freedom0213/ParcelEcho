@@ -4,7 +4,8 @@ import { RouterLink, useRoute, type LocationQueryRaw } from 'vue-router'
 import { api, ApiError, ticketTime, type SupportTicket, type TicketQueueRow } from '../../api/client'
 import DeskIcon from './DeskIcon.vue'
 import './ticket-rows.css'
-import { buyerFollowedUp, ticketTone, updatedTicket } from './ticketQueue'
+import { buyerFollowedUp, updatedTicket } from './ticketQueue'
+import TicketMark from './TicketMark.vue'
 
 const props = defineProps<{ tickets: TicketQueueRow[]; compact?: boolean; returnQuery?: LocationQueryRaw;
   emptyMessage?: string }>()
@@ -63,10 +64,10 @@ function detail(id: number) {
             </small>
           </th>
           <td class="state">
-            <span :data-tone="ticketTone(t.status)">{{ t.status }}</span>
+            <span><TicketMark field="status" :value="t.status" />{{ t.status }}</span>
             <small v-if="t.pending_follow_up_count">{{ t.pending_follow_up_count }} 条待跟进</small>
           </td>
-          <td class="priority"><span :data-level="t.priority"><i></i><i></i><i></i></span>{{ t.priority }}</td>
+          <td class="priority"><TicketMark field="priority" :value="t.priority" />{{ t.priority }}</td>
           <td class="numbers">
             <RouterLink :to="'/manage/orders/' + encodeURIComponent(t.order_number)">{{ t.order_number }}</RouterLink>
             <small>{{ t.tracking_number || '暂无运单' }}</small>

@@ -21,7 +21,10 @@ const labelId = useId()
     <span :id="labelId" class="staff-select-label">{{ label }}</span>
     <SelectRoot v-model="model" :disabled="disabled" :required="required">
       <SelectTrigger class="staff-select-trigger" :aria-labelledby="labelId">
-        <SelectValue class="staff-select-value" :placeholder="placeholder" />
+        <span class="staff-select-current">
+          <slot name="prefix" :value="model" />
+          <SelectValue class="staff-select-value" :placeholder="placeholder" />
+        </span>
         <SelectIcon class="staff-select-chevron" aria-hidden="true">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
             stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4" /></svg>
@@ -31,7 +34,9 @@ const labelId = useId()
         <SelectContent class="staff-select-menu" position="popper" :side-offset="6" :collision-padding="12" align="start">
           <SelectViewport class="staff-select-viewport">
             <SelectItem v-for="option in options" :key="option.value" :value="option.value" class="staff-select-option">
-              <SelectItemText class="staff-select-option-text">{{ option.label }}</SelectItemText>
+              <SelectItemText class="staff-select-option-text">
+                <slot name="prefix" :value="option.value" />{{ option.label }}
+              </SelectItemText>
               <SelectItemIndicator class="staff-select-check">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6" /></svg>
@@ -58,6 +63,7 @@ const labelId = useId()
 .support-shell button.staff-select-trigger:disabled { opacity: .58; cursor: default; }
 .staff-select-trigger[data-placeholder] .staff-select-value { color: var(--staff-muted); }
 .staff-select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.staff-select-current,.staff-select-option-text { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .staff-select-chevron, .staff-select-check { display: inline-flex; align-items: center; color: var(--staff-muted); flex: none; }
 .staff-select-chevron svg, .staff-select-check svg { width: 16px; height: 16px; }
 .staff-select-chevron { transition: transform var(--staff-fast); }

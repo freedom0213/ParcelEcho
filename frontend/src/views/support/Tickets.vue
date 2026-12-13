@@ -10,6 +10,7 @@ import DeskSpinner from './DeskSpinner.vue'
 import { useDeskRefresh } from './useDeskRefresh'
 import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
+import TicketMark from './TicketMark.vue'
 import { restoreTicketListPosition, saveTicketListPosition, ticketStatuses, useTicketResource } from './ticketQueue'
 
 const route = useRoute()
@@ -175,7 +176,9 @@ function startFilter(open: boolean) {
       </form>
       <StaffSelect v-for="field in quickFields" :key="field.key" class="quick-filter" :label="field.label"
         :options="field.options" :model-value="extraFilters.includes(field.key) ? fieldValue(field.key) : 'all_values'"
-        @update:model-value="value => updateQuery({ [field.key]: value === 'all_values' ? undefined : value })" />
+        @update:model-value="value => updateQuery({ [field.key]: value === 'all_values' ? undefined : value })">
+        <template #prefix="{ value }"><TicketMark :field="field.key" :value="value" /></template>
+      </StaffSelect>
       <PopoverRoot v-model:open="filterOpen" @update:open="startFilter">
         <PopoverTrigger class="tool"><DeskIcon name="filter" />筛选<span v-if="extraFilters.length">{{ extraFilters.length }}</span></PopoverTrigger>
         <PopoverContent align="end" :side-offset="8" :collision-padding="12" class="desk-pop inbox-filters" aria-label="筛选工单">
@@ -187,7 +190,9 @@ function startFilter(open: boolean) {
               </label>
               <StaffSelect v-for="field in selectFields" :key="field.key" :model-value="form[field.key] || 'all_values'"
                 :label="field.label" :options="field.options"
-                @update:model-value="value => form[field.key] = value === 'all_values' ? '' : value" />
+                @update:model-value="value => form[field.key] = value === 'all_values' ? '' : value">
+                <template #prefix="{ value }"><TicketMark :field="field.key" :value="value" /></template>
+              </StaffSelect>
               <label v-for="field in dateFields" :key="field.key">{{ field.label }}<input v-model="form[field.key]" type="date"></label>
             </div>
             <p v-if="staffError" class="muted" role="status">未能读取客服名单，仍可筛选本人或未分配。</p>
@@ -202,7 +207,9 @@ function startFilter(open: boolean) {
       </div>
     </div>
     <div v-if="extraFilters.length || fieldValue('q')" class="applied">
-      <button v-for="key in extraFilters" :key="key" @click="updateQuery({[key]:undefined})">{{ filterLabel(key) }}<DeskIcon name="close" /></button>
+      <button v-for="key in extraFilters" :key="key" @click="updateQuery({[key]:undefined})">
+        <TicketMark :field="key" :value="fieldValue(key)" />{{ filterLabel(key) }}<DeskIcon name="close" />
+      </button>
       <button @click="clearFilters">清除筛选</button>
     </div>
     <DeskSpinner v-if="refreshing" />
