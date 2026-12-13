@@ -2,10 +2,11 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { account, api } from './api/client'
-import SupportLayout from './views/support/SupportLayout.vue'
+import SupportLayout from './views/support/DeskLayout.vue'
 import BuyerLayout from './views/buyer/BuyerLayout.vue'
 import './support.css'
 import './staff-theme.css'
+import './views/support/desk.css'
 
 const router = useRouter()
 const route = useRoute()
