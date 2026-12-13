@@ -6,6 +6,8 @@ import { PopoverContent, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import DeskIcon from './DeskIcon.vue'
 import './inbox.css'
 import TicketTable from './TicketTable.vue'
+import DeskSpinner from './DeskSpinner.vue'
+import { useDeskRefresh } from './useDeskRefresh'
 import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
 import { restoreTicketListPosition, saveTicketListPosition, ticketStatuses, useTicketResource } from './ticketQueue'
@@ -72,6 +74,7 @@ const endpoint = computed(() => {
   return '/support/ticket-queue?' + params
 })
 const { data, responseFor, loading, error, load } = useTicketResource<TicketQueuePage>(() => endpoint.value)
+const { refresh, refreshing } = useDeskRefresh(load, () => loading.value)
 const pages = computed(() => data.value ? Math.max(1, Math.ceil(data.value.total / data.value.page_size)) : 1)
 let debounce: ReturnType<typeof setTimeout> | undefined
 
@@ -157,7 +160,7 @@ function startFilter(open: boolean) {
   <section class="inbox" aria-label="工单列表">
     <header class="inbox-head">
       <h1>工单</h1>
-      <button class="square" title="刷新列表" :disabled="loading" @click="load"><DeskIcon name="refresh" /></button>
+      <button class="square" title="刷新列表" :disabled="loading || refreshing" @click="refresh"><DeskIcon name="refresh" /></button>
     </header>
     <div class="inbox-tabs" role="group" aria-label="选择工单队列">
       <button v-if="namedQueue" aria-pressed="true" @click="load">{{ namedQueue }}</button>
@@ -202,8 +205,9 @@ function startFilter(open: boolean) {
       <button v-for="key in extraFilters" :key="key" @click="updateQuery({[key]:undefined})">{{ filterLabel(key) }}<DeskIcon name="close" /></button>
       <button @click="clearFilters">清除筛选</button>
     </div>
-    <StaffLoading v-if="loading && !data" label="正在加载工单…" />
-    <p v-if="error" role="alert" class="error">{{ error }} <button @click="load">重试</button></p>
+    <DeskSpinner v-if="refreshing" />
+    <StaffLoading v-else-if="loading && !data" label="正在加载工单…" />
+    <p v-else-if="error" role="alert" class="error">{{ error }} <button @click="load">重试</button></p>
     <div v-else-if="data" :aria-busy="loading">
       <TicketTable :tickets="data.items" :empty-message="extraFilters.length || keyword ? '没有匹配的工单。' : '当前队列暂无工单。'" />
       <footer class="inbox-pages">

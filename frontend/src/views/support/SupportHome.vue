@@ -5,12 +5,14 @@ import { account, api, ticketTime, type SupportTicket, type TicketQueuePage, typ
 import { buyerFollowedUp, isPublicTicketEvent, ticketTone, updatedTicket, useTicketResource } from './ticketQueue'
 import DeskIcon from './DeskIcon.vue'
 import StaffSelect from './StaffSelect.vue'
+import DeskSpinner from './DeskSpinner.vue'
+import { useDeskRefresh } from './useDeskRefresh'
 import StaffLoading from './StaffLoading.vue'
 
 type Queue = Exclude<keyof TicketWorkbench['counts'], 'feedback'>
 const router = useRouter()
 const admin = computed(() => account.value?.role === 'admin')
-const { data: work, error, load } = useTicketResource<TicketWorkbench>(() => '/support/ticket-workbench')
+const { data: work, error, load, loading } = useTicketResource<TicketWorkbench>(() => '/support/ticket-workbench')
 const queues = computed(() => {
   const labels: Record<Queue,string> = {
     attention: '买家反馈与重开', active: admin.value ? '全局待处理' : '我的待处理',
@@ -46,10 +48,11 @@ const preview = ref<SupportTicket>()
 const previewError = ref('')
 const publicEvents = computed(() => preview.value?.events.filter(isPublicTicketEvent).slice(-4).reverse() ?? [])
 const revision = ref(0)
-function refresh() {
+const { refresh, refreshing } = useDeskRefresh(() => {
   revision.value++
   void load()
-}
+}, () => loading.value || (!error.value && !problem.value &&
+  (!items.value || Boolean(current.value && !preview.value && !previewError.value))))
 
 // Ignore late responses if a queue or ticket was switched while loading.
 watch([queue, () => Boolean(work.value), revision], async (_, __, onCleanup) => {
@@ -57,7 +60,7 @@ watch([queue, () => Boolean(work.value), revision], async (_, __, onCleanup) => 
   let stale = false
   onCleanup(() => { stale = true })
   items.value = undefined
-  selected.value = undefined
+  if (!refreshing.value) selected.value = undefined
   problem.value = ''
   try {
     const params = new URLSearchParams({ ...query.value, page_size: '6' })
@@ -70,7 +73,7 @@ watch([queue, () => Boolean(work.value), revision], async (_, __, onCleanup) => 
 watch(current, async (row, _, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
-  preview.value = undefined
+  if (!row) preview.value = undefined
   previewError.value = ''
   if (!row) return
   try {
@@ -103,9 +106,10 @@ async function claim(t: SupportTicket) {
     <header class="day">
       <h1>工作台</h1>
       <span>{{ date.format(new Date()) }}</span>
-      <button title="刷新工作台" :disabled="busy" @click="refresh"><DeskIcon name="refresh" /></button>
+      <button title="刷新工作台" :disabled="busy || refreshing" @click="refresh"><DeskIcon name="refresh" /></button>
     </header>
-    <p v-if="error || problem" role="alert">{{ error || problem }} <button @click="refresh">重试</button></p>
+    <DeskSpinner v-if="refreshing" />
+    <p v-else-if="error || problem" role="alert">{{ error || problem }} <button @click="refresh">重试</button></p>
     <StaffLoading v-else-if="!work" label="正在读取任务…" />
     <template v-else>
       <p v-if="claimError" role="alert">{{ claimError }}</p>
@@ -135,7 +139,7 @@ async function claim(t: SupportTicket) {
         <div v-if="current" class="reading" aria-live="polite">
           <p v-if="previewError" role="alert">{{ previewError }} <button @click="refresh">重试</button></p>
           <StaffLoading v-else-if="!preview" label="正在读取工单…" />
-          <template v-else>
+          <div v-else :key="preview.id" class="preview-body" :aria-busy="preview.id !== current.id" :inert="preview.id !== current.id">
             <div class="case-id">工单 #{{ preview.id }}　/　{{ preview.issue_type }}</div>
             <h2>{{ preview.title }}</h2>
             <div class="facts">
@@ -169,7 +173,7 @@ async function claim(t: SupportTicket) {
                 <p v-if="event.text !== preview.question">{{ event.text }}</p>
               </li>
             </ol>
-          </template>
+          </div>
         </div>
         <div v-else-if="items" class="reading">
           <h2>其他队列</h2>
@@ -245,4 +249,8 @@ async function claim(t: SupportTicket) {
   .day { margin-bottom:18px; }
   .dispatch button.task { padding:10px; gap:3px; }
 }
+.preview-body { animation: preview-enter 165ms ease-out; }
+.preview-body[aria-busy=true] { opacity: .55; transition: opacity 180ms 100ms; }
+@keyframes preview-enter { from { opacity: .65; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .preview-body { animation: none; } }
 </style>

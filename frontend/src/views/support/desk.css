@@ -63,6 +63,7 @@
   font-size: 13px; color: var(--staff-ink); box-shadow: none;
 }
 .desk .desk-search:focus-within { border-color: var(--staff-muted); box-shadow: 0 0 0 3px var(--soft); }
+.desk.staff-shell .desk-search input:focus-visible { outline: none; box-shadow: none; }
 .desk .desk-search input::placeholder { color: var(--muted); }
 .desk .desk-side button.desk-account { height: 56px; margin: 8px 0 0; padding: 0 6px; text-align: left; }
 .desk-account b {
