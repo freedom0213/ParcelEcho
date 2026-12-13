@@ -1,10 +1,10 @@
 <script setup lang="ts">
 defineProps<{ name: string }>()
 const paths: Record<string,string> = {
-  home:'M3 4h7v9H3z M14 4h7v5h-7z M3 17h7v4H3z M14 13h7v8h-7z',
-  tickets:'M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6z M15 5v2m0 4v2m0 4v2',
-  orders:'M5 3h14v18l-3-2-4 2-4-2-3 2z M9 8h6m-6 5h4',
-  parcels:'M2 6h12v11H8m-4 0H2V6m12 3h4l4 5v3h-2m-4 0h-2 M8 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M20 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  home:'M3 10.5 10.6 4a2.2 2.2 0 0 1 2.8 0l7.6 6.5V19a2 2 0 0 1-2 2h-4.5v-7h-5v7H5a2 2 0 0 1-2-2z',
+  tickets:'M3 13 6.2 5.4A2 2 0 0 1 8 4.2h8a2 2 0 0 1 1.8 1.2L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 13h5.2l1.6 3h4.4l1.6-3H21',
+  orders:'M12 2 21 7v10l-9 5-9-5V7z M3.5 7.3 12 12l8.5-4.7M12 12v9M7.5 4.5l9 5',
+  parcels:'M2.5 16V6q0-1 1-1H14v11.5H9M14 9h4l3.5 4v3.5H20m-4 0h-2 M9 17a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 1 1 4.6 0 M20 17a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 1 1 4.6 0',
   documents:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   assistant:'M3 12h4l3-8 4 16 3-8h4',

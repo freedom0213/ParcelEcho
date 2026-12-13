@@ -96,29 +96,6 @@
 .desk .support-data-table th,.desk .staff-ticket-tabs { background: var(--soft); color: var(--staff-muted); }
 .desk .staff-ticket-tabs button:is([aria-pressed=true],[aria-selected=true]) { color: var(--staff-ink); }
 .desk .staff-ticket-tabs button:hover,.desk .support-data-table tbody tr:hover { background: var(--hover); }
-.desk .staff-dashboard-metrics { gap: 0; padding-block: 14px 26px; border-bottom: 1px solid var(--line); }
-.desk .staff-dashboard-metrics .staff-metric {
-  padding: 4px 16px; border-radius: 0; border: 0; border-left: 1px solid var(--line); min-height: 0;
-  background: transparent; color: var(--muted); transform: none; font-size: 13px;
-}
-.desk .staff-dashboard-metrics .staff-metric:hover { background: var(--soft); }
-.desk .staff-metric strong { margin-top: 10px; color: var(--staff-ink); font-weight: 550; }
-.desk .staff-metric svg { width: 17px; height: 17px; }
-.desk .staff-workbench .support-card { border: 0; border-radius: 0; }
-.desk .staff-workbench .support-message { color: var(--muted); }
-.desk .staff-workbench-aside { border-left: 1px solid var(--line); }
-@media(min-width:1180px) {
-  .desk .staff-dashboard-metrics { grid-template-columns: repeat(6,minmax(0,1fr)); }
-  .desk .staff-dashboard-metrics .staff-metric:first-child { border: 0; }
-}
-@media(max-width:1179px) {
-  .desk .staff-dashboard-metrics { row-gap: 22px; }
-}
-@media(max-width:860px) {
-  .desk .staff-workbench-aside { border: 0; }
-  .desk .staff-dashboard-metrics .staff-metric { padding-inline: 9px; }
-}
-
 .desk .staff-return { color: var(--staff-blue); }
 .desk [data-slot=button].bg-transparent { color: var(--staff-ink); border-color: var(--edge); }
 .desk [data-slot=button].bg-transparent:hover { background: var(--soft); }
