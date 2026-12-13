@@ -34,7 +34,8 @@ def map_credentials() -> tuple[str, str]:
 @router.get("/api/maps/config")
 def map_config(user: CurrentAccount) -> dict[str, str | None]:
     """只把可公开的 Web Key 发给网页。"""
-    require_role(user, "buyer")
+    if user.role != "buyer":
+        require_role(user, "support")
     key, code = map_credentials()
     return {"key": key if key and code else None}
 
@@ -42,7 +43,8 @@ def map_config(user: CurrentAccount) -> dict[str, str | None]:
 @router.get("/_AMapService/{path:path}", include_in_schema=False)
 def amap_proxy(path: str, request: Request, user: CurrentAccount) -> Response:
     """仅转发给官方固定主机，由后端添加安全密钥。"""
-    require_role(user, "buyer")
+    if user.role != "buyer":
+        require_role(user, "support")
     key, code = map_credentials()
     if not key or not code:
         raise HTTPException(503, "高德地图尚未配置")

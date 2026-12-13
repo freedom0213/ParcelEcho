@@ -145,3 +145,8 @@ def test_map_configuration_and_proxy(tmp_path, monkeypatch):
         response = client.get("/_AMapService/v3/example?jscode=overridden")
         assert response.json() == {"status": "1"}
         assert client.get("/_AMapService/v3/example?key=other").status_code == 403
+
+        sign_in(client, "support01")
+        assert client.get("/api/maps/config").json() == {"key": "test-public-key"}
+        assert client.get("/_AMapService/v3/example").json() == {"status": "1"}
+        assert client.get("/api/orders/PE-1001/tracking").status_code == 403
