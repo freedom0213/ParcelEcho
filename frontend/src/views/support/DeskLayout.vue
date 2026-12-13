@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { PopoverRoot, PopoverTrigger, PopoverContent } from 'reka-ui'
 import type { User } from '../../api/client'
@@ -13,6 +13,12 @@ const router = useRouter()
 const small = matchMedia('(max-width: 860px)')
 const mobile = ref(small.matches)
 const open = ref(false)
+const toggle = ref<HTMLButtonElement>()
+const dismiss = ref<HTMLButtonElement>()
+watch(open, async visible => {
+  await nextTick()
+  if (mobile.value) (visible ? dismiss : toggle).value?.focus()
+})
 const collapsed = ref(localStorage.getItem('staff.compact') === 'true')
 const compact = computed(() => !mobile.value && collapsed.value)
 const profile = ref(false)
@@ -60,15 +66,10 @@ function findTicket() {
             <path d="M1 8 14 1l12 6.5-5 3L9 4.8l-3 1.7 12 6-4 2.2zM1 10.6l11.8 6.2V29L1 22.4zM15 16.8l5-2.7v5l3-1.7v-5l4-2V22l-12 7z"/>
           </svg>ParcelEcho
         </RouterLink>
-        <button :title="mobile ? '关闭导航' : compact ? '展开导航' : '收起导航'"
+        <button ref="dismiss" :title="mobile ? '关闭导航' : compact ? '展开导航' : '收起导航'"
           @click="mobile ? open = false : collapsed = !collapsed"><DeskIcon :name="mobile ? 'close' : 'panel'" /></button>
       </div>
       <nav>
-        <form v-if="route.path !== '/manage/tickets' && !compact" class="desk-search" role="search" @submit.prevent="findTicket">
-          <button title="搜索工单"><DeskIcon name="search" /></button>
-          <input v-model="search" type="search" placeholder="搜索工单" maxlength="100" aria-label="搜索工单">
-        </form>
-        <RouterLink v-if="compact && route.path !== '/manage/tickets'" to="/manage/tickets" title="搜索工单"><DeskIcon name="search" /></RouterLink>
         <div v-for="group in groups" :key="group.title" class="desk-group">
           <small v-if="group.title && !compact">{{ group.title }}</small>
           <RouterLink v-for="[path,label] in group.entries" :key="path" :to="'/manage/' + path" :title="compact ? label : undefined"
@@ -77,6 +78,11 @@ function findTicket() {
           </RouterLink>
         </div>
       </nav>
+      <form v-if="route.path !== '/manage/tickets' && !compact" class="desk-search" role="search" @submit.prevent="findTicket">
+        <button title="搜索工单"><DeskIcon name="search" /></button>
+        <input v-model="search" type="search" placeholder="搜索工单" maxlength="100" aria-label="搜索工单">
+      </form>
+      <RouterLink v-if="compact && route.path !== '/manage/tickets'" to="/manage/tickets" title="搜索工单"><DeskIcon name="search" /></RouterLink>
       <RouterLink to="/manage/guide" title="使用帮助" @click="open = false"><DeskIcon name="guide" /><span v-if="!compact">使用帮助</span></RouterLink>
       <PopoverRoot v-model:open="profile">
         <PopoverTrigger class="desk-account" :aria-label="user.display_name + '，账号与主题'">
@@ -98,10 +104,9 @@ function findTicket() {
       </PopoverRoot>
     </aside>
     <main class="desk-main" :inert="open">
-      <div v-if="mobile || parent" class="desk-context">
-        <button v-if="mobile" aria-label="打开导航" @click="open = true"><DeskIcon name="panel" /></button>
-        <RouterLink v-if="parent" :to="{path:'/manage/'+parent[0],query:route.query}">返回{{ parent[1] }}</RouterLink>
-        <strong v-else>ParcelEcho</strong>
+      <div v-if="mobile" class="desk-context">
+        <button ref="toggle" aria-label="打开导航" @click="open = true"><DeskIcon name="panel" /></button>
+        <strong>ParcelEcho</strong>
       </div>
       <slot />
     </main>

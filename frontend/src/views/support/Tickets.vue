@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { account, api, type TicketQueuePage, type TicketStaff } from '../../api/client'
-import Button from '../../components/tailadmin/ui/button/Button.vue'
+import { PopoverContent, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import DeskIcon from './DeskIcon.vue'
+import './inbox.css'
 import TicketTable from './TicketTable.vue'
 import StaffLoading from './StaffLoading.vue'
 import StaffSelect from './StaffSelect.vue'
@@ -11,10 +13,10 @@ import { restoreTicketListPosition, saveTicketListPosition, ticketStatuses, useT
 const route = useRoute()
 const router = useRouter()
 const queues = [
-  ['claim', '待领取'], ['mine', '我的工单'], ['follow_up', '待跟进'], ['all', '全部工单'],
+  ['all', '全部工单'], ['claim', '待领取'], ['mine', '我的工单'], ['active','待处理'], ['follow_up', '待跟进'],
   ['feedback', '买家新反馈'], ['reopen', '重开申请'],
 ] as const
-const otherQueues = { active: '待处理', attention: '买家反馈与重开', waiting: '待买家确认', resolved_today: '今日已解决' }
+const otherQueues = { attention: '买家反馈与重开', waiting: '待买家确认', resolved_today: '今日已解决' }
 const validQueues = new Set([...queues.map(([value]) => value), ...Object.keys(otherQueues)])
 const legacyQueues = { 待领取: 'claim', 待处理: 'active', 待跟进: 'follow_up' }
 const sortOptions = [
@@ -58,7 +60,7 @@ const pageSize = computed(() => pageOptions.some(item => item.value === Number(f
   ? Number(fieldValue('page_size')) : 20)
 const keyword = ref(fieldValue('q'))
 const extraFilters = computed(() => filterKeys.filter(key => fieldValue(key) && !(key === 'status' && oldQueue.value)))
-const filterOpen = ref(extraFilters.value.length > 0)
+const filterOpen = ref(false)
 const filterError = ref('')
 const namedQueue = computed(() => otherQueues[queue.value as keyof typeof otherQueues])
 const endpoint = computed(() => {
@@ -95,11 +97,13 @@ function applyFilters() {
     return
   }
   clearTimeout(debounce)
+  filterOpen.value = false
   void updateQuery({ ...Object.fromEntries(filterKeys.map(key => [key, form[key].trim() || undefined])),
     q: keyword.value.trim() || undefined })
 }
 
 function clearFilters() {
+  filterOpen.value = false
   clearTimeout(debounce)
   filterError.value = ''
   keyword.value = ''
@@ -134,83 +138,86 @@ onMounted(async () => {
   try { staff.value = await api<TicketStaff[]>('/support/ticket-assignees?include_inactive=true') }
   catch { staffError.value = true }
 })
+
+const quickFields = computed(() => selectFields.value.filter(field => ['status','priority'].includes(field.key)))
+function filterLabel(key: string) {
+  const select = selectFields.value.find(item => item.key === key)
+  const value = fieldValue(key)
+  const name = select?.label ?? [...textFields, ...dateFields].find(item => item.key === key)?.label
+  return name + ' · ' + (select?.options.find(item => item.value === value)?.label ?? value)
+}
+function startFilter(open: boolean) {
+  if (!open) return
+  filterError.value = ''
+  filterKeys.forEach(key => { form[key] = extraFilters.value.includes(key) ? fieldValue(key) : '' })
+}
 </script>
 
 <template>
-  <div class="support-page">
-    <header class="support-page-head">
-      <div><h1>工单管理</h1><p>按处理任务查找工单，核对材料并推进处理。</p></div>
-      <Button variant="outline" :disabled="loading" @click="load">刷新列表</Button>
+  <section class="inbox" aria-label="工单列表">
+    <header class="inbox-head">
+      <h1>工单</h1>
+      <button class="square" title="刷新列表" :disabled="loading" @click="load"><DeskIcon name="refresh" /></button>
     </header>
-    <section class="support-card support-queue" aria-label="工单列表">
-      <div class="support-table-tools queue-tabs" role="group" aria-label="选择工单队列">
-        <Button v-for="[value, label] in queues" :key="value" size="sm" :variant="queue === value ? 'default' : 'outline'"
-          :aria-pressed="queue === value" @click="updateQuery({ queue: value })">{{ label }}</Button>
-        <Button v-if="namedQueue" size="sm" aria-pressed="true" @click="load">{{ namedQueue }}</Button>
-      </div>
-      <div class="support-table-tools queue-toolbar">
-        <form class="support-search" @submit.prevent="submitSearch">
-          <input v-model="keyword" type="search" maxlength="100" aria-label="搜索工单号、订单号、运单号或标题"
-            placeholder="搜索工单号、订单号、运单号或标题">
-          <Button type="submit" variant="outline">搜索</Button>
-        </form>
-        <Button variant="outline" :aria-expanded="filterOpen" aria-controls="queue-filters" @click="filterOpen = !filterOpen">
-          筛选{{ extraFilters.length ? `（${extraFilters.length}）` : '' }}
-        </Button>
-        <Button v-if="extraFilters.length || fieldValue('q')" variant="outline" @click="clearFilters">清除筛选</Button>
-        <div class="queue-order">
-          <StaffSelect :model-value="sort" label="排序" :options="sortOptions"
-            @update:model-value="value => updateQuery({ sort: value })" />
-        </div>
-      </div>
-      <form v-if="filterOpen" id="queue-filters" class="queue-filter-panel" @submit.prevent="applyFilters">
-        <div class="queue-filter-fields">
-          <label v-for="field in textFields" :key="field.key">{{ field.label }}
-            <input v-model="form[field.key]" :maxlength="field.max" :inputmode="field.key === 'ticket_id' ? 'numeric' : 'text'">
-          </label>
-          <StaffSelect v-for="field in selectFields" :key="field.key" :model-value="form[field.key] || 'all_values'"
-            :label="field.label" :options="field.options"
-            @update:model-value="value => form[field.key] = value === 'all_values' ? '' : value" />
-          <label v-for="field in dateFields" :key="field.key">{{ field.label }}<input v-model="form[field.key]" type="date"></label>
-        </div>
-        <p v-if="staffError" class="muted" role="status">未能读取客服名单，仍可筛选本人或未分配。</p>
-        <p v-if="filterError" class="error" role="alert">{{ filterError }}</p>
-        <Button type="submit" size="sm">应用筛选</Button>
+    <div class="inbox-tabs" role="group" aria-label="选择工单队列">
+      <button v-if="namedQueue" aria-pressed="true" @click="load">{{ namedQueue }}</button>
+      <button v-for="[value,label] in queues" :key="value" :aria-pressed="queue === value"
+        @click="updateQuery({queue:value})">{{ label }}</button>
+    </div>
+    <div class="inbox-tools">
+      <form class="desk-search" role="search" @submit.prevent="submitSearch">
+        <button title="搜索"><DeskIcon name="search" /></button>
+        <input v-model="keyword" type="search" maxlength="100" aria-label="搜索工单号、订单号、运单号或标题"
+          placeholder="搜索工单号、订单号、运单号或标题">
       </form>
-      <StaffLoading v-if="loading && !data" label="正在加载工单…" />
-      <p v-if="error" class="support-message error" role="alert">{{ error }}</p>
-      <div v-if="data" class="queue-results" :aria-busy="loading">
-        <div class="queue-result-line">
-          <p aria-live="polite">{{ loading ? '正在更新列表…' : `共 ${data.total} 张工单` }}</p>
-        </div>
-        <TicketTable :tickets="data.items" :empty-message="extraFilters.length || keyword ? '没有匹配的工单。' : '当前队列暂无工单。'" />
-        <nav v-if="data.total" class="queue-pagination" aria-label="工单分页">
-          <Button size="sm" variant="outline" :disabled="data.page <= 1 || loading"
-            @click="updateQuery({ page: data.page - 1 }, false)">上一页</Button>
-          <span>第 {{ data.page }} / {{ pages }} 页</span>
-          <Button size="sm" variant="outline" :disabled="data.page >= pages || loading"
-            @click="updateQuery({ page: data.page + 1 }, false)">下一页</Button>
-          <StaffSelect :model-value="pageSize" label="每页数量" :options="pageOptions"
-            @update:model-value="value => updateQuery({ page_size: value })" />
-        </nav>
+      <StaffSelect v-for="field in quickFields" :key="field.key" class="quick-filter" :label="field.label"
+        :options="field.options" :model-value="extraFilters.includes(field.key) ? fieldValue(field.key) : 'all_values'"
+        @update:model-value="value => updateQuery({ [field.key]: value === 'all_values' ? undefined : value })" />
+      <PopoverRoot v-model:open="filterOpen" @update:open="startFilter">
+        <PopoverTrigger class="tool"><DeskIcon name="filter" />筛选<span v-if="extraFilters.length">{{ extraFilters.length }}</span></PopoverTrigger>
+        <PopoverContent align="end" :side-offset="8" :collision-padding="12" class="desk-pop inbox-filters" aria-label="筛选工单">
+          <form @submit.prevent="applyFilters">
+            <header><strong>筛选工单</strong><button type="button" class="square" title="关闭筛选" @click="filterOpen = false"><DeskIcon name="close" /></button></header>
+            <div class="filter-fields">
+              <label v-for="field in textFields" :key="field.key">{{ field.label }}
+                <input v-model="form[field.key]" :maxlength="field.max" :inputmode="field.key === 'ticket_id' ? 'numeric' : 'text'">
+              </label>
+              <StaffSelect v-for="field in selectFields" :key="field.key" :model-value="form[field.key] || 'all_values'"
+                :label="field.label" :options="field.options"
+                @update:model-value="value => form[field.key] = value === 'all_values' ? '' : value" />
+              <label v-for="field in dateFields" :key="field.key">{{ field.label }}<input v-model="form[field.key]" type="date"></label>
+            </div>
+            <p v-if="staffError" class="muted" role="status">未能读取客服名单，仍可筛选本人或未分配。</p>
+            <p v-if="filterError" class="error" role="alert">{{ filterError }}</p>
+            <footer><button type="button" @click="clearFilters">重置</button><button class="apply">应用筛选</button></footer>
+          </form>
+        </PopoverContent>
+      </PopoverRoot>
+      <div class="inbox-sort">
+        <DeskIcon name="sort" />
+        <StaffSelect :model-value="sort" label="排序" :options="sortOptions" @update:model-value="value => updateQuery({ sort:value })" />
       </div>
-    </section>
-  </div>
+    </div>
+    <div v-if="extraFilters.length || fieldValue('q')" class="applied">
+      <button v-for="key in extraFilters" :key="key" @click="updateQuery({[key]:undefined})">{{ filterLabel(key) }}<DeskIcon name="close" /></button>
+      <button @click="clearFilters">清除筛选</button>
+    </div>
+    <StaffLoading v-if="loading && !data" label="正在加载工单…" />
+    <p v-if="error" role="alert" class="error">{{ error }} <button @click="load">重试</button></p>
+    <div v-else-if="data" :aria-busy="loading">
+      <TicketTable :tickets="data.items" :empty-message="extraFilters.length || keyword ? '没有匹配的工单。' : '当前队列暂无工单。'" />
+      <footer class="inbox-pages">
+        <span aria-live="polite">{{ loading ? '正在更新列表…' : '共 ' + data.total + ' 张工单' }}</span>
+        <template v-if="data.total">
+          <StaffSelect :model-value="pageSize" label="每页数量" :options="pageOptions"
+            @update:model-value="value => updateQuery({page_size:value})" />
+          <button class="square" title="上一页" :disabled="data.page <= 1 || loading"
+            @click="updateQuery({page:data.page - 1}, false)"><DeskIcon name="left" /></button>
+          {{ data.page }} / {{ pages }}
+          <button class="square" title="下一页" :disabled="data.page >= pages || loading"
+            @click="updateQuery({page:data.page + 1}, false)"><DeskIcon name="right" /></button>
+        </template>
+      </footer>
+    </div>
+  </section>
 </template>
-
-<style scoped>
-.queue-tabs { padding-bottom: 4px; }
-.queue-toolbar { align-items: end; gap: 10px; }
-.queue-toolbar form { flex: 1 1 290px; min-width: min(100%, 240px); margin: 0; }
-.queue-toolbar .support-search input { width: 100%; min-width: 0; }
-.queue-order { flex: 0 1 170px; min-width: 130px; }
-.queue-filter-panel { display: block; margin: 0 16px 12px; padding: 14px; border-radius: 10px; background: #f2f6fb; }
-.queue-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr)); gap: 12px; margin-bottom: 12px; }
-.queue-filter-fields label { display: block; min-width: 0; color: #344054; font-size: 14px; }
-.queue-filter-fields label input { width: 100%; min-height: 42px; margin-top: 5px; }
-.queue-result-line { min-height: 37px; padding: 0 24px; color: var(--staff-muted); font-size: 13px; }
-.queue-result-line p { margin: 0; padding: 8px 0; }
-.queue-pagination { display: flex; flex-wrap: wrap; align-items: end; justify-content: end; gap: 10px; padding: 12px 16px; }
-.queue-pagination span { align-self: end; padding-block: 6px; }
-.queue-pagination .staff-select { width: 124px; }
-</style>

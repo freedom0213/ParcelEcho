@@ -118,3 +118,13 @@
   .desk .staff-workbench-aside { border: 0; }
   .desk .staff-dashboard-metrics .staff-metric { padding-inline: 9px; }
 }
+
+.desk .staff-return { color: var(--staff-blue); }
+.desk [data-slot=button].bg-transparent { color: var(--staff-ink); border-color: var(--edge); }
+.desk [data-slot=button].bg-transparent:hover { background: var(--soft); }
+.desk .public-progress-item[data-role] {
+  --event-bg: var(--soft); --event-line: var(--line); --event-icon: var(--hover);
+  --event-accent: var(--staff-muted);
+}
+.desk .public-progress-item[data-role=buyer] { --event-accent: light-dark(#97431f,#ffb594); }
+.desk .public-progress-item[data-role=support] { --event-accent: var(--staff-blue); }
