@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { account, api, ticketTime } from '../../api/client'
 import DeskIcon from './DeskIcon.vue'
 import DeskSpinner from './DeskSpinner.vue'
+import KnowledgeArchiveDialog from './KnowledgeArchiveDialog.vue'
 import KnowledgeReader from './KnowledgeReader.vue'
 import StaffSelect from './StaffSelect.vue'
 import { audienceName, documents, library, pageSize, useRequest, type KnowledgeDoc } from './knowledge'
@@ -15,6 +16,11 @@ const router = useRouter()
 const admin = computed(() => account.value?.can_manage_configuration)
 const { busy, error, run } = useRequest()
 const docs = ref<KnowledgeDoc[]>([])
+const archiveTarget = ref<KnowledgeDoc>()
+function archived(updated: KnowledgeDoc) {
+  docs.value = docs.value.map(doc => doc.id === updated.id ? updated : doc)
+  archiveTarget.value = undefined
+}
 const term = ref('')
 const scope = ref('all')
 const options = [
@@ -89,8 +95,8 @@ onMounted(load)
                   <DropdownMenuItem as-child>
                     <RouterLink :to="library + '/' + doc.id">版本记录</RouterLink>
                   </DropdownMenuItem>
-                  <DropdownMenuItem v-if="!doc.archived_at" class="kb-menu-danger" as-child>
-                    <RouterLink :to="{ path: library + '/' + doc.id, query: { action: 'archive' } }">下架文档</RouterLink>
+                  <DropdownMenuItem v-if="!doc.archived_at" class="kb-menu-danger" @select="archiveTarget = doc">
+                    下架文档
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenuPortal>
@@ -120,5 +126,6 @@ onMounted(load)
         </div>
       </section>
     </div>
+    <KnowledgeArchiveDialog v-if="archiveTarget" :doc="archiveTarget" @close="archiveTarget = undefined" @archived="archived" />
   </article>
 </template>

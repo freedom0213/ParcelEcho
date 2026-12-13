@@ -61,12 +61,12 @@
   z-index: 120; min-width: 145px; padding: 5px; border: 1px solid var(--edge);
   border-radius: 9px; background: var(--staff-panel); box-shadow: 0 8px 22px #18243a1a;
 }
-.desk .kb-doc-menu a {
+.desk .kb-doc-menu [role=menuitem] {
   display: flex; align-items: center; min-height: 34px; padding: 6px 9px;
-  border-radius: 5px; color: var(--staff-ink); text-decoration: none; outline: none;
+  border-radius: 5px; color: var(--staff-ink); text-decoration: none; outline: none; cursor: pointer;
 }
 .desk .kb-doc-menu .kb-menu-danger { color: var(--danger); }
-.kb-doc-menu a[data-highlighted] { background: var(--hover); }
+.kb-doc-menu [role=menuitem][data-highlighted] { background: var(--hover); }
 .kb-index [aria-current] svg { color: var(--accent); }
 .kb-preview { width: 100%; max-width: 790px; min-width: 0; padding-top: 4px; }
 .desk .kb-preview h2 { margin: 14px 0 6px; font-size: 26px; font-weight: 700; }
