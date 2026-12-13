@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { account, api } from '../../api/client'
+import { account, api, ticketTime } from '../../api/client'
 import DeskIcon from './DeskIcon.vue'
 import DeskSpinner from './DeskSpinner.vue'
 import KnowledgeReader from './KnowledgeReader.vue'
@@ -37,9 +37,7 @@ function load() {
       if (rows.length < 100) break
     }
     docs.value = all
-    term.value = ''
-    scope.value = 'all'
-    page.value = Math.max(1, Math.floor(all.findIndex(doc => doc.id === Number(route.query.doc)) / pageSize) + 1)
+    page.value = Math.max(1, Math.floor(filtered.value.findIndex(doc => doc.id === Number(route.query.doc)) / pageSize) + 1)
   })
 }
 function select(id?: number) {
@@ -95,7 +93,7 @@ onMounted(load)
           <RouterLink :to="library + '/' + current.id">版本记录<DeskIcon name="right" /></RouterLink>
         </div>
         <h2>{{ current.title }}</h2>
-        <p class="kb-note">{{ audienceName(current.audience) }} · {{ current.created_at && '创建于 ' + current.created_at.slice(0,10) }}</p>
+        <p class="kb-note">{{ audienceName(current.audience) }} · 创建于 {{ ticketTime(current.created_at).split(' ')[0] }}</p>
         <KnowledgeReader v-if="current.active_version" :id="String(current.id)" :version="String(current.active_version)" />
         <div v-else class="kb-unpublished">
           <p>{{ current.archived_at ? '此文档已停止检索，可在版本记录中查阅历史内容。' : '尚无生效版本。请在版本记录中选择草稿，核对切分结果后发布。' }}</p>

@@ -9,7 +9,8 @@ import { audienceName, documents, useRequest, type KnowledgeDoc } from './knowle
 const props = defineProps<{ id: string; version: string }>()
 const doc = ref<KnowledgeDoc>()
 const confirming = ref(false)
-const notice = ref('')
+const notice = ref<string>(history.state?.importNote ?? '')
+if (notice.value) history.replaceState({ ...history.state, importNote: null }, '')
 const { busy, error, run } = useRequest()
 function load() {
   return run(async () => { doc.value = await api<KnowledgeDoc>(documents + '/' + props.id) })

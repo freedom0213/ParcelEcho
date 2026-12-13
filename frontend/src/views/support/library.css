@@ -82,5 +82,5 @@
   .desk .kb { padding-top: 22px; }
   .desk .kb h1,.desk .kb-preview h2 { font-size: 22px; }
   .kb-head h1 { flex-basis: 150px; }
-  .kb-history .kb-head h1 { flex-basis: 100%; }
+  .kb-history:not(.kb-search) .kb-head h1 { flex-basis: 100%; }
 }
