@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api, ApiError } from '../../api/client'
+import AssistantPreview from './AssistantPreview.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import { toolLabel } from './investigations'
 import { useRequest, type Source } from './knowledge'
@@ -76,11 +77,11 @@ function draftFromInvestigation() {
     <section v-if="investigation" aria-labelledby="signature-findings" aria-live="polite">
       <h3 id="signature-findings">签收调查结果</h3>
       <p v-if="!current" role="status" class="muted">工单证据已更新。本次结果仍可回看，请重新调查后起草。</p>
-      <dl class="signature-findings">
-        <dt>已查到</dt><dd>{{ investigation.assessment.confirmed }}</dd>
-        <dt>待核实</dt><dd>{{ investigation.assessment.pending }}</dd>
-        <dt>建议下一步</dt><dd>{{ investigation.assessment.recommendation }}</dd>
-      </dl>
+      <AssistantPreview :key="investigation.investigation_id" :lines="2" :items="[
+        { label: '已查到', text: investigation.assessment.confirmed },
+        { label: '待核实', text: investigation.assessment.pending },
+        { label: '建议下一步', text: investigation.assessment.recommendation },
+      ]" />
       <template v-if="current && canDraft">
         <Button type="button" size="sm" :disabled="busy || pending || draftOccupied"
           @click="draftFromInvestigation">用本次调查起草</Button>
@@ -107,7 +108,4 @@ function draftFromInvestigation() {
 <style scoped>
 textarea { display: block; width: 100%; margin-top: 6px; padding: 10px; resize: vertical;
   border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-.signature-findings { margin: 8px 0 12px; }
-.signature-findings dt { margin-top: 8px; font-weight: 600; }
-.signature-findings dd { margin: 2px 0 0; }
 </style>

@@ -5,6 +5,7 @@ import { account, api, ApiError, ticketTime, type ReplyPublication, type Support
   type TicketPriority, type TicketStaff, type SupportReplyAction, type TrackingEvent } from '../../api/client'
 import { isPublicTicketEvent, ticketTone, updatedTicket } from './ticketQueue'
 import InvestigationDialog from './InvestigationDialog.vue'
+import AssistantPreview from './AssistantPreview.vue'
 import SignatureInvestigationPanel from './SignatureInvestigationPanel.vue'
 import Button from '../../components/tailadmin/ui/button/Button.vue'
 import DeskIcon from './DeskIcon.vue'
@@ -764,10 +765,10 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
             <section v-if="generated" aria-live="polite">
               <template v-if="generated.reply.review">
                 <h3>处理建议 <small>仅客服可见</small></h3>
-                <p class="ticket-reply">{{ generated.reply.review }}</p>
+                <AssistantPreview :lines="4" :items="[{ text: generated.reply.review }]" />
               </template>
               <h3>给买家的回复草稿</h3>
-              <p class="ticket-reply">{{ generated.reply.draft }}</p>
+              <AssistantPreview :lines="4" :items="[{ text: generated.reply.draft }]" />
               <details v-if="generated.reply.sources.length"><summary class="support-button small">引用资料（{{ generated.reply.sources.length }}）</summary>
                 <p v-for="source in generated.reply.sources" :key="source.chunk_id">{{ source.title }} · v{{ source.version }} · 片段 {{ source.position }}</p>
               </details>
@@ -776,7 +777,7 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
             </section>
             <template v-if="suggestedReply">
               <h3>驿站反馈模板</h3>
-              <p class="ticket-reply">{{ suggestedReply }}</p>
+              <AssistantPreview :lines="4" :items="[{ text: suggestedReply }]" />
               <Button size="sm" :disabled="!draftReady || pending || Boolean(draft.trim())" @click="useSuggestedReply">填入回复框</Button>
               <p v-if="draft.trim()" class="muted">回复框已有内容，可在回复框内继续编辑。</p>
             </template>
