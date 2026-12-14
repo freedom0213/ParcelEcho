@@ -2,20 +2,23 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { account, api, home, type User } from '../api/client'
-
+import BuyerIcon from './buyer/BuyerIcon.vue'
+import { buyerTheme, toggleBuyerTheme } from './buyer/buyerTheme'
 const router = useRouter()
 const username = ref('')
 const password = ref('')
+const visible = ref(false)
 const error = ref('')
 const busy = ref(false)
-const demos = [['buyer01','买家 · 林禾'], ['buyer02','买家 · 周予']]
-
+const demos = [['buyer01','林禾'], ['buyer02','周予']]
 function fillDemo(name: string) {
   username.value = name
   password.value = 'ParcelDemo123'
+  visible.value = false
   error.value = ''
 }
 async function submit() {
+  if (busy.value || !username.value.trim() || !password.value) return
   error.value = ''
   busy.value = true
   try {
@@ -28,19 +31,34 @@ async function submit() {
 }
 </script>
 <template>
-  <main class="login">
-    <div class="loginbox">
-      <div class="brand"><span class="mark">回</span><div>件有回音<small>ParcelEcho</small></div></div>
-      <h1>买家登录</h1><p class="muted">登录后查看自己的订单和物流进度。</p>
-      <form @submit.prevent="submit">
-        <label>账号<input v-model="username" required maxlength="100" autocomplete="username" placeholder="输入账号"></label>
-        <label>密码<input v-model="password" required maxlength="256" type="password" autocomplete="current-password" placeholder="输入密码"></label>
-        <p v-if="error" role="alert" class="error">{{ error }}</p>
-        <button class="primary" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-      </form>
-      <div class="demo"><p>填入演示账号</p><div class="choices">
-        <button v-for="[name, label] in demos" :key="name" type="button" @click="fillDemo(name)">{{ label }}</button>
-      </div></div>
+  <main class="buyer-login buyer-ui" :data-buyer-theme="buyerTheme">
+    <header class="login-top"><span class="buyer-brand"><span class="brand-icon"><BuyerIcon name="box" /></span><b>ParcelEcho</b><span class="brand-context">件有回音</span></span>
+      <button class="buyer-icon-button" type="button" :aria-label="buyerTheme === 'dark' ? '切换浅色主题' : '切换深色主题'" @click="toggleBuyerTheme"><BuyerIcon :name="buyerTheme === 'dark' ? 'sun' : 'moon'" /></button>
+    </header>
+    <div class="login-main">
+      <section class="login-story" aria-labelledby="story-title">
+        <span class="buyer-eyebrow">订单与物流服务</span>
+        <h2 id="story-title">从发货到收件，<br>每一步都有回音。</h2>
+        <svg class="login-route" viewBox="0 0 410 146" fill="none" aria-hidden="true">
+          <path d="M8 112H85L133 56H205L250 84H300L350 25H401" stroke="currentColor" stroke-width="2"/>
+          <circle cx="85" cy="112" r="8" fill="var(--surface)" stroke="currentColor" stroke-width="2"/>
+          <circle cx="205" cy="56" r="8" fill="var(--surface)" stroke="currentColor" stroke-width="2"/>
+          <circle cx="350" cy="25" r="14" fill="var(--blue)" fill-opacity=".16"/>
+          <circle cx="350" cy="25" r="7" fill="var(--blue)" stroke="var(--surface)" stroke-width="2"/>
+          <path d="M8 136H401" stroke="var(--edge)" stroke-dasharray="4 5"/>
+        </svg>
+        <p>查订单、追踪包裹，有问题也能直接找客服。</p>
+      </section>
+      <section class="buyer-sign-in" aria-labelledby="sign-in-title">
+        <p class="buyer-eyebrow">买家服务</p><h1 id="sign-in-title">买家登录</h1><p>登录后查看你的订单和物流进度。</p>
+        <form @submit.prevent="submit">
+          <label for="buyer-user">账号</label><input id="buyer-user" v-model="username" required maxlength="100" autocomplete="username" placeholder="输入账号" :disabled="busy">
+          <label for="buyer-password">密码</label><div class="password-field"><input id="buyer-password" v-model="password" required maxlength="256" :type="visible ? 'text' : 'password'" autocomplete="current-password" placeholder="输入密码" :disabled="busy"><button class="quiet-control" type="button" :aria-pressed="visible" @click="visible = !visible">{{ visible ? '隐藏' : '显示' }}</button></div>
+          <p v-if="error" role="alert" class="error">{{ error }}</p>
+          <button class="buyer-button primary" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}<BuyerIcon name="arrow" /></button>
+        </form>
+        <div class="demo-sign-in"><p>填入演示账号</p><button v-for="[name, label] in demos" :key="name" type="button" class="buyer-button" :disabled="busy" @click="fillDemo(name)">{{ label }} · {{ name }}</button></div>
+      </section>
     </div>
   </main>
 </template>
