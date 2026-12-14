@@ -1,0 +1,43 @@
+.staff-sign-in {
+  color-scheme: light dark;
+  --sign-bg: light-dark(#faf9f7,#17181b);
+  --sign-field: light-dark(#efeeec,#25272c);
+  --sign-ink: light-dark(#191c22,#f2f3f5);
+  --sign-muted: light-dark(#5f6269,#b3b7c0);
+  --sign-edge: light-dark(#dddbd7,#3b3d45);
+  --sign-accent: light-dark(#df522c,#ff865a);
+  background: var(--sign-bg); color: var(--sign-ink); min-height: 100dvh;
+  display: grid; grid-template-rows: auto 1fr; padding: 30px clamp(22px,5vw,76px);
+  font: 14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+}
+.staff-sign-in[data-theme=sun] { color-scheme: light; }
+.staff-sign-in[data-theme=moon] { color-scheme: dark; }
+.sign-in-brand { display: flex; align-items: center; gap: 9px; }
+.sign-in-brand svg { color: var(--sign-accent); }
+.sign-in-brand strong { font-size: 20px; letter-spacing: -.6px; }
+.sign-in-body { width: min(100%, 372px); align-self: center; justify-self: center; padding: 32px 0 68px; }
+.sign-in-body h1 { font-size: clamp(26px,4vw,36px); font-weight: 730; letter-spacing: -.035em; line-height: 1.25; margin: 0; }
+.sign-in-body > p { color: var(--sign-muted); margin: 10px 0 26px; }
+.sign-in-body form { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.sign-in-body label { font-size: 13px; font-weight: 600; }
+.sign-in-body input + label,.sign-in-password + label,.sign-in-body small + label { margin-top: 9px; }
+.sign-in-body input,.sign-in-password {
+  width: 100%; min-height: 44px; background: var(--sign-field); color: var(--sign-ink);
+  border: 1px solid transparent; border-radius: 8px; font: inherit;
+}
+.sign-in-body input { padding: 9px 11px; box-shadow: none; }
+.sign-in-body input:focus,.sign-in-password:focus-within { outline: none; border-color: var(--sign-muted); }
+.sign-in-password { display: flex; align-items: center; }
+.sign-in-password input { flex: 1; min-width: 0; border: 0; background: transparent; }
+.sign-in-body button { font: inherit; border-radius: 7px; border: 0; }
+.sign-in-body button:focus-visible { outline: 2px solid var(--sign-accent); outline-offset: 3px; }
+.sign-in-password button { margin-right: 5px; padding: 6px 8px; background: transparent; color: var(--sign-muted); font-size: 12px; }
+.sign-in-password button:hover { background: var(--sign-bg); color: var(--sign-ink); }
+.sign-in-body .sign-in-submit { margin-top: 13px; min-height: 43px; background: var(--sign-ink); color: var(--sign-bg); font-weight: 650; }
+.sign-in-body button:disabled { opacity: .55; cursor: default; }
+.sign-in-body .sign-in-submit:hover:not(:disabled) { opacity: .87; }
+.sign-in-logout { background: none; color: var(--sign-muted); padding: 8px; }
+.sign-in-body small { color: var(--sign-muted); font-size: 12px; }
+.sign-in-error { margin: 4px 0 0; color: light-dark(#a72724,#ff9c95); }
+@media(max-width:620px) { .sign-in-body { align-self: start; padding: min(14vh,90px) 0 35px; } }
+@media(max-height:650px) { .sign-in-body { padding-block: 28px; } }

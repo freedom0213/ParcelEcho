@@ -43,7 +43,7 @@ const open = ref(false)
 const invalid = ref('')
 const query = ref(field('q'))
 const pageOptions = [10, 20, 50].map(value => ({ value, label: value + ' 条／页' }))
-const pageSize = computed(() => pageOptions.find(o => o.value === Number(field('page_size')))?.value ?? 20)
+const pageSize = computed(() => pageOptions.find(o => o.value === Number(field('page_size')))?.value ?? 10)
 const page = computed(() => /^[1-9]\d{0,5}$/.test(field('page')) ? Number(field('page')) : 1)
 const endpoint = computed(() => {
   const params = new URLSearchParams({ page: String(page.value), page_size: String(pageSize.value) })

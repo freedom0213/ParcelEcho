@@ -60,7 +60,7 @@ const queue = computed(() => validQueues.has(fieldValue('queue')) ? fieldValue('
 const sort = computed(() => sortOptions.some(option => option.value === fieldValue('sort')) ? fieldValue('sort') : 'task')
 const requestedPage = computed(() => /^\d{1,6}$/.test(fieldValue('page')) ? Math.max(1, Number(fieldValue('page'))) : 1)
 const pageSize = computed(() => pageOptions.some(item => item.value === Number(fieldValue('page_size')))
-  ? Number(fieldValue('page_size')) : 20)
+  ? Number(fieldValue('page_size')) : 10)
 const keyword = ref(fieldValue('q'))
 const extraFilters = computed(() => filterKeys.filter(key => fieldValue(key) && !(key === 'status' && oldQueue.value)))
 const filterOpen = ref(false)
