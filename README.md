@@ -2,6 +2,12 @@
 
 件有回音是一款面向本机求职演示的订单物流 AI 客服助手。买家端支持订单、物流时间线和路线查询，客服端通过独立入口进入工单工作台。
 
+## 14 秒演示 · 显示已签收，但我没收到
+
+买家反馈签收争议 → 管理员回看调查证据 → 客服确认发布 → 买家看到回复。画面来自同一张演示工单的实际页面，调查步骤读取已保存的运行记录。
+
+![ParcelEcho 签收争议处理演示。从买家反馈、调查证据到客服发布和买家查看进展](assets/readme/signature-dispute.gif)
+
 ## 本机启动与验收
 
 客服端使用双层导航和独立工单详情。部分图标、表格、按钮及弹窗继续沿用 [TailAdmin Vue 免费版](https://github.com/TailAdmin/vue-tailwind-admin-dashboard/tree/a129ef53946f24eb69cd19bd1819bac869cc27de) 的组件，原始 MIT 许可见 `frontend/public/licenses/tailadmin-vue.txt`。
