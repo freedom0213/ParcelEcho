@@ -12,6 +12,7 @@ from app.auth.models import Account
 from app.auth.service import require_role
 from app.logistics.models import Parcel
 from app.logistics.parcels import PARCEL_FACTS, select_order_parcel
+from app.logistics.scenarios import shipment_stage
 from app.orders.models import Order
 from app.orders.service import order_detail
 from . import queue, repository
@@ -453,8 +454,11 @@ def buyer_ticket_detail(db: Session, user: Account, ticket_id: int) -> BuyerTick
     form = db.get(TicketForm, ticket.id)
     read = db.get(TicketRead, ticket.id)
     parcel = repository.ticket_parcel(db, ticket)
-    shipment_status = (db.scalar(select(PARCEL_FACTS.c.status).where(PARCEL_FACTS.c.id == parcel.id))
-                       if parcel else "暂无关联包裹")
+    # 旧运单的买家工单继续展示订单快照，实时扫描在物流详情中查看。
+    shipment_status = "暂无关联包裹"
+    if parcel is not None:
+        shipment_status = (shipment_stage(order.status) if parcel.legacy else
+                           db.scalar(select(PARCEL_FACTS.c.status).where(PARCEL_FACTS.c.id == parcel.id)))
     return BuyerTicketDetail(**_buyer_summary(ticket, order, events, form, read.event_id if read else None, parcel).model_dump(),
                              events=events, submitted_question=handoff.question if handoff and not form else None,
                              issue_type=form.issue_type if form else "签收核实", shipment_status=shipment_status,
