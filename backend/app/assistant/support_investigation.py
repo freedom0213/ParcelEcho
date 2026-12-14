@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import Account
-from app.logistics.signature import is_station_signature, latest_signature, signature_materials
+from app.logistics.signature import is_station_signature, latest_signature
 from app.prompts.service import active_prompt
 from app.tickets.evidence_version import require_current_evidence
 from app.tickets.service import support_detail
@@ -22,7 +22,7 @@ from .knowledge import knowledge_payload, lookup_knowledge
 from .models import SupportInvestigationResult
 from .repository import completed_support_investigation
 from .schemas import SignatureAssessment, SupportInvestigationReply, SupportInvestigationRequest
-from .ticket_evidence import tracking_for_ticket
+from .ticket_evidence import materials_for_ticket, tracking_for_ticket
 from .trace import RunTrace
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
     def read_scan():
         """读取已绑定运单的最新扫描和最近一条签收扫描。"""
         with sessions() as db:
-            tracking = tracking_for_ticket(db, ticket.order_number)
+            tracking = tracking_for_ticket(db, ticket.order_number, ticket.parcel_id)
         signing = latest_signature(tracking.events)
         latest = next(iter(tracking.events), None)
         return {
@@ -88,7 +88,7 @@ def run_support_investigation(sessions: sessionmaker, user: Account, ticket_id: 
                 if scan is None or station != for_station:
                     raise ToolException("该凭证类型不适用于当前签收扫描，请根据扫描来源选择工具。")
                 with sessions() as db:
-                    return signature_materials(db, ticket.order_number, scan, kinds)
+                    return materials_for_ticket(db, ticket.order_number, ticket.parcel_id, scan, kinds)
 
             records = trace.run(AGENT, name, query, lambda rows: "；".join(
                 f"{item['材料编号']} · {item['说明']}" for item in rows

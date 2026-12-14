@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, ApiError, type Order, type TrackingEvent, type TrackingView } from '../../api/client'
+import { api, ApiError, type Order, type ParcelChoice, type TrackingEvent, type TrackingView } from '../../api/client'
 import TrackingTimeline from '../../components/TrackingTimeline.vue'
 import BuyerIcon from './BuyerIcon.vue'
 import BuyerWorkspace from './BuyerWorkspace.vue'
@@ -13,6 +13,7 @@ const route = useRoute()
 const ticketOrder = ref('')
 const orders = ref<Order[]>([])
 const summaries = ref<Record<string, TrackingView>>({})
+const orderParcels = ref<Record<string, ParcelChoice[]>>({})
 const query = ref('')
 const filter = ref('')
 const loadingOrders = ref(true)
@@ -26,14 +27,24 @@ const activeScan = ref<number>()
 const selectedNode = ref('')
 
 const requested = computed(() => typeof route.query.order === 'string' ? route.query.order : '')
+const requestedParcel = computed(() => typeof route.query.parcel === 'string' ? route.query.parcel : '')
 const selected = computed(() => requested.value || orders.value[0]?.number || '')
 const ownedSelection = computed(() => orders.value.some(order => order.number === selected.value) ? selected.value : '')
-const current = computed(() => ownedSelection.value ? summaries.value[ownedSelection.value] : undefined)
-const rows = computed(() => orders.value.map(order => ({
-  order,
-  trackingNumber: summaries.value[order.number]?.order.tracking_number ?? '',
-  status: summaries.value[order.number]?.order.status ?? order.status,
-})))
+const activeChoices = computed(() => orderParcels.value[ownedSelection.value] ?? [])
+const selectedParcel = computed(() => requestedParcel.value
+  ? activeChoices.value.find(parcel => String(parcel.id) === requestedParcel.value)?.id
+  : activeChoices.value.length === 1 ? activeChoices.value[0]?.id : undefined)
+const keyFor = (number: string, id?: number) => number + ':' + (id ?? '')
+const canLoadTracking = computed(() => Boolean(ownedSelection.value)
+  && (selectedParcel.value != null || !requestedParcel.value && activeChoices.value.length === 0))
+const current = computed(() => canLoadTracking.value ? summaries.value[keyFor(ownedSelection.value, selectedParcel.value)] : undefined)
+const rows = computed(() => orders.value.flatMap<{ order: Order; parcelId?: number; trackingNumber: string; status: string }>(order => {
+  const choices = orderParcels.value[order.number] ?? []
+  return choices.length ? choices.map(parcel => ({
+    order, parcelId: parcel.id, trackingNumber: parcel.tracking_number,
+    status: summaries.value[keyFor(order.number, parcel.id)]?.order.status ?? parcel.status,
+  })) : [{ order, parcelId: undefined, trackingNumber: '', status: order.status }]
+}))
 const statuses = computed(() => [...new Set(rows.value.map(row => row.status))])
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -114,8 +125,8 @@ async function selectNode(id: string) {
   }
 }
 
-function fetchParcel(number: string) {
-  return api<TrackingView>('/orders/' + encodeURIComponent(number) + '/tracking')
+function fetchParcel(number: string, parcelId?: number) {
+  return api<TrackingView>('/orders/' + encodeURIComponent(number) + '/tracking' + (parcelId ? '?parcel_id=' + parcelId : ''))
 }
 
 async function load() {
@@ -123,13 +134,11 @@ async function load() {
   listError.value = ''
   try {
     const loaded = await api<Order[]>('/orders')
-    const initial = requested.value || loaded[0]?.number
+    const parcelLists = await Promise.all(loaded.map(async order => [
+      order.number, await api<ParcelChoice[]>('/orders/' + encodeURIComponent(order.number) + '/parcels'),
+    ] as const))
+    orderParcels.value = Object.fromEntries(parcelLists)
     orders.value = loaded
-    // Prefetch only the other rows. The watcher owns the active package.
-    await Promise.allSettled(loaded.filter(order => order.number !== initial).map(async order => {
-      const result = await fetchParcel(order.number)
-      if (!summaries.value[order.number]) summaries.value[order.number] = result
-    }))
   } catch (cause) {
     listError.value = cause instanceof Error ? cause.message : '读取包裹失败'
   } finally {
@@ -137,25 +146,26 @@ async function load() {
   }
 }
 
-watch([ownedSelection, retry], ([number], _previous, onCleanup) => {
+watch([ownedSelection, selectedParcel, canLoadTracking, retry], ([number, parcelId, allowed], _previous, onCleanup) => {
   detailError.value = ''
   let active = true
   let timer: number | undefined
   onCleanup(() => { active = false; window.clearTimeout(timer) })
-  if (!number) return
+  if (!number || !allowed) return
+  const key = keyFor(number, parcelId)
 
   async function refresh() {
     let poll = true
     try {
-      const result = await fetchParcel(number)
+      const result = await fetchParcel(number, parcelId)
       if (active) {
-        summaries.value[number] = result
+        summaries.value[key] = result
         detailError.value = ''
       }
     } catch (cause) {
       if (!active) return
       if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
-        delete summaries.value[number]
+        delete summaries.value[key]
         poll = false
       }
       detailError.value = cause instanceof Error ? cause.message : '读取物流失败'
@@ -165,7 +175,7 @@ watch([ownedSelection, retry], ([number], _previous, onCleanup) => {
   }
   void refresh()
 })
-watch(ownedSelection, () => { timelineOpen.value = false; activeScan.value = undefined; selectedNode.value = '' })
+watch([ownedSelection, selectedParcel], () => { timelineOpen.value = false; activeScan.value = undefined; selectedNode.value = '' })
 void load()
 </script>
 
@@ -176,7 +186,7 @@ void load()
     </template>
     <div class="tracking-workspace">
       <aside class="package-list" aria-labelledby="packages-title">
-        <header><h2 id="packages-title">我的包裹</h2><small v-if="!loadingOrders && !listError">{{ orders.length }} 件</small></header>
+        <header><h2 id="packages-title">我的包裹</h2><small v-if="!loadingOrders && !listError">{{ rows.length }} 件</small></header>
         <input v-model="query" type="search" aria-label="搜索包裹" placeholder="商品名称或单号">
         <select v-model="filter" aria-label="按物流状态筛选">
           <option value="">全部状态</option>
@@ -187,10 +197,10 @@ void load()
         <p v-else-if="!orders.length">当前账号暂无包裹。</p>
         <p v-else-if="!filtered.length">没有符合条件的包裹。</p>
         <nav v-else class="package-nav" aria-label="选择包裹">
-          <RouterLink v-for="row in filtered" :key="row.order.number"
-            v-slot="{ href, navigate }" :to="{ path: '/buyer/tracking', query: { order: row.order.number } }" custom>
-            <a :href="href" :class="[shipmentTone(row.status), { active: selected === row.order.number }]"
-              :aria-current="selected === row.order.number ? 'true' : undefined" @click="navigate">
+          <RouterLink v-for="row in filtered" :key="keyFor(row.order.number, row.parcelId)"
+            v-slot="{ href, navigate }" :to="{ path: '/buyer/tracking', query: { order: row.order.number, parcel: row.parcelId } }" custom>
+            <a :href="href" :class="[shipmentTone(row.status), { active: selected === row.order.number && selectedParcel === row.parcelId }]"
+              :aria-current="selected === row.order.number && selectedParcel === row.parcelId ? 'true' : undefined" @click="navigate">
               <span class="package-icon"><BuyerIcon name="box" /></span>
               <span class="package-info"><strong>{{ row.order.product }}</strong><small>{{ row.trackingNumber || row.order.number }}</small><span>{{ row.status }}</span></span>
             </a>
@@ -201,7 +211,7 @@ void load()
         <section class="shipment-info" aria-labelledby="shipment-heading">
           <div class="shipment-heading">
             <div><h2 id="shipment-heading">{{ current.order.product }}</h2><p>{{ current.order.carrier }} · {{ current.order.tracking_number }}</p></div>
-            <RouterLink :to="{ path: '/buyer/assistant', query: { order: current.order.number } }" class="consult-link">
+            <RouterLink v-if="activeChoices.length <= 1" :to="{ path: '/buyer/assistant', query: { order: current.order.number } }" class="consult-link">
               <BuyerIcon name="spark" /> 咨询这个包裹
             </RouterLink>
           </div>
@@ -249,13 +259,14 @@ void load()
       <div v-else class="tracking-state" role="status">
         <p v-if="listError">包裹列表暂不可用。</p>
         <p v-else-if="detailError">{{ detailError }} <button @click="retry++">重试</button></p>
+        <p v-else-if="!loadingOrders && ownedSelection && !canLoadTracking">请从左侧选择要查看的运单。</p>
         <p v-else-if="loadingOrders || ownedSelection">正在读取物流…</p>
         <p v-else-if="requested">当前账号无法查看这个包裹，请从左侧选择。</p>
         <p v-else>有可追踪的包裹后，会在这里显示物流节点。</p>
       </div>
     </div>
   </BuyerWorkspace>
-  <TicketCreateDialog v-if="ticketOrder" :order-number="ticketOrder" @close="ticketOrder = ''" />
+  <TicketCreateDialog v-if="ticketOrder" :order-number="ticketOrder" :parcel-id="selectedParcel" @close="ticketOrder = ''" />
 </template>
 
 <style scoped>

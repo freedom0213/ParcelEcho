@@ -793,8 +793,11 @@ const { refreshing, refresh } = useDeskRefresh(() => request(), () => pending.va
         </div>
         <p v-if="evidenceError" class="error" role="alert">{{ evidenceError }}</p>
         <dl>
-          <dt>订单号</dt><dd>{{ ticket.order_number }}</dd>
-          <dt>运单号</dt><dd>{{ currentEvidence?.tracking_number || ticket.tracking_number || ticket.evidence?.运单号 || '暂无记录' }}</dd>
+          <dt>订单号</dt><dd><RouterLink class="staff-ticket-title" :to="'/manage/orders/' + encodeURIComponent(ticket.order_number)">{{ ticket.order_number }}</RouterLink></dd>
+          <dt>运单号</dt><dd>
+            <RouterLink v-if="ticket.parcel_id" class="staff-ticket-title" :to="'/manage/parcels/' + ticket.parcel_id">{{ ticket.tracking_number }}</RouterLink>
+            <template v-else>{{ currentEvidence?.tracking_number || ticket.tracking_number || ticket.evidence?.运单号 || '暂无记录' }}</template>
+          </dd>
           <template v-if="!usesScanReview">
             <dt>签收记录</dt>
             <dd v-if="signature">

@@ -10,13 +10,14 @@ from sqlalchemy.orm import Session
 from app.assistant.repository import owned_handoff
 from app.auth.models import Account
 from app.auth.service import require_role
-from app.logistics.scenarios import shipment_stage
+from app.logistics.models import Parcel
+from app.logistics.parcels import PARCEL_FACTS, select_order_parcel
 from app.orders.models import Order
 from app.orders.service import order_detail
 from . import queue, repository
 from .evidence_version import evidence_version, require_current_evidence
 from .models import (PUBLIC_TICKET_EVENT_KINDS, ReplyPublication, StaffReplyDraft, Ticket, TicketAssignment, TicketCase, TicketEvent,
-                     TicketForm, TicketRead, VerificationRecord, VerificationTask)
+                     TicketForm, TicketParcel, TicketRead, VerificationRecord, VerificationTask)
 from .schemas import (AssignTicket, BuyerTicket, BuyerTicketDetail, BuyerTicketSummary, CloseFollowUpResolution,
                       CreateTicket, PublishFeedback,
                       ReopenDecision, ReplyPublicationView, SupportMessage, SupportReplyAction, SupportTicket,
@@ -396,9 +397,13 @@ def submit_ticket(db: Session, user: Account, number: str, draft: TicketDraft | 
     order_detail(db, user, handoff.order_number)
     ticket = repository.ticket_by_investigation(db, number)
     if ticket is None:
+        # 旧买家调查只识别订单，不把该调查默认为多个包裹中的任意一件。
+        parcel = select_order_parcel(db, handoff.order_number)
         ticket = Ticket(order_number=handoff.order_number, status=PENDING)
         db.add(ticket)
         db.flush()
+        if parcel:
+            db.add(TicketParcel(ticket_id=ticket.id, parcel_id=parcel.id))
         db.add(TicketCase(ticket_id=ticket.id, investigation_id=number))
         _append(db, ticket, "submitted", "已提交，待客服核实。")
         if draft:
@@ -415,10 +420,12 @@ def buyer_tickets(db: Session, user: Account, number: str) -> list[BuyerTicket]:
 
 
 def _buyer_summary(ticket: Ticket, order: Order, events: list[TicketEvent] | list[TicketEventView],
-                   form: TicketForm | None, seen: int | None) -> BuyerTicketSummary:
+                   form: TicketForm | None, seen: int | None, parcel: Parcel | None) -> BuyerTicketSummary:
+    """向买家显示工单目标包裹和公开进展。"""
     return BuyerTicketSummary(
         id=ticket.id, order_number=order.number, product=order.product,
-        tracking_number=order.tracking_number, status=ticket.status,
+        tracking_number=parcel.tracking_number if parcel else "", parcel_id=parcel.id if parcel else None,
+        status=ticket.status,
         title=form.title if form else "包裹签收核实",
         created_at=next((event.occurred_at for event in events if event.kind == "submitted"), None),
         updated_at=events[-1].occurred_at if events else None,
@@ -428,33 +435,43 @@ def _buyer_summary(ticket: Ticket, order: Order, events: list[TicketEvent] | lis
 
 
 def list_buyer_tickets(db: Session, user: Account, number: str | None) -> list[BuyerTicketSummary]:
+    """读取买家本人可见的工单及各自目标运单。"""
     require_role(user, "buyer")
     if number:
         order_detail(db, user, number)
     events = repository.public_events_by_ticket(db, user.id, number)
-    summaries = [_buyer_summary(ticket, order, events.get(ticket.id, []), form, seen)
+    summaries = [_buyer_summary(ticket, order, events.get(ticket.id, []), form, seen, repository.ticket_parcel(db, ticket))
                  for ticket, order, form, seen in repository.buyer_ticket_rows(db, user.id, number)]
     return sorted(summaries, key=lambda item: (item.created_at or "", item.id), reverse=True)
 
 
 def buyer_ticket_detail(db: Session, user: Account, ticket_id: int) -> BuyerTicketDetail:
+    """按工单归属读取公开详情和目标包裹的物流状态。"""
     ticket, order = _owned_ticket(db, user, ticket_id)
     events = _public_events(repository.ticket_events(db, ticket.id))
     handoff = repository.source_investigation(db, ticket.id)
     form = db.get(TicketForm, ticket.id)
     read = db.get(TicketRead, ticket.id)
-    return BuyerTicketDetail(**_buyer_summary(ticket, order, events, form, read.event_id if read else None).model_dump(),
+    parcel = repository.ticket_parcel(db, ticket)
+    shipment_status = (db.scalar(select(PARCEL_FACTS.c.status).where(PARCEL_FACTS.c.id == parcel.id))
+                       if parcel else "暂无关联包裹")
+    return BuyerTicketDetail(**_buyer_summary(ticket, order, events, form, read.event_id if read else None, parcel).model_dump(),
                              events=events, submitted_question=handoff.question if handoff and not form else None,
-                             issue_type=form.issue_type if form else "签收核实", shipment_status=shipment_stage(order.status),
+                             issue_type=form.issue_type if form else "签收核实", shipment_status=shipment_status,
                              source="AI 客服" if handoff else "买家创建" if form else None,
                              reopen_pending=_reopen_pending(events))
 
 
 def create_ticket(db: Session, user: Account, data: CreateTicket) -> BuyerTicketDetail:
+    """校验订单和目标包裹后，为买家保存工单。"""
+    _write_lock(db)
     order_detail(db, user, data.order_number)
+    parcel = select_order_parcel(db, data.order_number, data.parcel_id)
     ticket = Ticket(order_number=data.order_number, status=PENDING)
     db.add(ticket)
     db.flush()
+    if parcel:
+        db.add(TicketParcel(ticket_id=ticket.id, parcel_id=parcel.id))
     db.add(TicketForm(ticket_id=ticket.id, title=data.title, issue_type=data.issue_type))
     _append(db, ticket, "submitted", "买家提交了服务工单。")
     _append(db, ticket, "buyer_message", data.text)
@@ -750,7 +767,7 @@ def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool 
         _require_assignee(user, ticket)
     handoff = repository.source_investigation(db, ticket.id)
     form = db.get(TicketForm, ticket.id)
-    order = db.get(Order, ticket.order_number)
+    parcel = repository.ticket_parcel(db, ticket)
     events = repository.ticket_events(db, ticket.id)
     reopen_pending = _reopen_pending(events)
     access = _ticket_access(user, ticket, db.get(Account, ticket.assignee_id) if ticket.assignee_id else None,
@@ -766,7 +783,8 @@ def support_detail(db: Session, user: Account, ticket_id: int, *, preview: bool 
                          question=question, title=form.title if form else "包裹签收核实",
                          issue_type=form.issue_type if form else "签收核实", reopen_pending=reopen_pending,
                          evidence=handoff.evidence if handoff and internal else None,
-                         tracking_number=order.tracking_number if order else None,
+                         tracking_number=parcel.tracking_number if parcel else None,
+                         parcel_id=parcel.id if parcel else None,
                          evidence_version=evidence_version(db, ticket, events),
                          pending_follow_up_ids=[e.id for e in events if e.follow_up_pending]
                          if internal and ticket.status not in {RESOLVED, CLOSED} else [],

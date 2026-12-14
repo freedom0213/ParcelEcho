@@ -2,8 +2,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.assistant.models import InvestigationHandoff
+from app.logistics.models import Parcel
 from app.orders.models import Order
-from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketRead
+from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketCase, TicketEvent, TicketForm, TicketParcel, TicketRead
+
+
+def ticket_parcel(db: Session, ticket: Ticket) -> Parcel | None:
+    """优先读取工单明确关联的包裹，兼容只存在一个包裹的未关联历史记录。"""
+    query = select(Parcel).where(Parcel.order_number == ticket.order_number)
+    linked = db.scalar(query.join(TicketParcel, TicketParcel.parcel_id == Parcel.id)
+                       .where(TicketParcel.ticket_id == ticket.id))
+    if linked is not None:
+        return linked
+    parcels = db.scalars(query.limit(2)).all()
+    return parcels[0] if len(parcels) == 1 else None
 
 
 def order_tickets(db: Session, number: str) -> list[Ticket]:

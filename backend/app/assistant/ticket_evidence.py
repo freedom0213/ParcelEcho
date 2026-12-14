@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import Account
+from app.logistics.parcels import parcel_signature_materials, select_order_parcel, tracking_for_parcel
 from app.logistics.schemas import TrackingView
 from app.logistics.service import tracking_for_order
 from app.orders.models import Order
@@ -18,12 +19,22 @@ EXCEPTION_SCANS = {"异常", "运输异常", "派送异常", "退回中", "已�
 IN_TRANSIT_SCANS = {"已揽收", "运输中", "派送中"}
 
 
-def tracking_for_ticket(db: Session, number: str) -> TrackingView:
-    """按已鉴权工单关联的订单号查询物流。"""
+def tracking_for_ticket(db: Session, number: str, parcel_id: int | None = None) -> TrackingView:
+    """按已鉴权工单的目标包裹查询，单包裹时兼容旧工单。"""
+    parcel = select_order_parcel(db, number, parcel_id)
+    if parcel:
+        return tracking_for_parcel(db, parcel)
     order = db.get(Order, number)
     if order is None:
         raise HTTPException(404, "工单关联订单不存在")
     return tracking_for_order(db, order)
+
+
+def materials_for_ticket(db: Session, number: str, parcel_id: int | None, scan: dict,
+                         kinds: tuple[str, ...]) -> list[dict[str, str]]:
+    """从工单目标包裹读取当前扫描可用的签收材料。"""
+    parcel = select_order_parcel(db, number, parcel_id)
+    return parcel_signature_materials(db, parcel, scan, kinds) if parcel else []
 
 
 def _load_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace | None) -> TrackingView:
@@ -31,7 +42,7 @@ def _load_tracking(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrac
     def read_tracking():
         """在独立数据库会话中读取运单快照。"""
         with sessions() as db:
-            return tracking_for_ticket(db, ticket.order_number)
+            return tracking_for_ticket(db, ticket.order_number, ticket.parcel_id)
 
     if trace:
         return trace.run("工单助手", "query_tracking", read_tracking,
@@ -110,7 +121,15 @@ def _read_signature(sessions: sessionmaker, ticket: SupportTicket, trace: RunTra
     """复用签收调查，读取签收扫描和相应凭证。"""
     if ticket.issue_type != "签收核实":
         raise HTTPException(422, "目前支持核对签收核实、物流异常和包裹破损工单")
-    return investigate(sessions, ticket.order_number, tracking_for_ticket, trace=trace)
+    def read_tracking(db, number):
+        """固定签收调查中的物流查询范围。"""
+        return tracking_for_ticket(db, number, ticket.parcel_id)
+
+    def read_materials(db, number, scan, kinds):
+        """固定签收调查中的凭证查询范围。"""
+        return materials_for_ticket(db, number, ticket.parcel_id, scan, kinds)
+
+    return investigate(sessions, ticket.order_number, read_tracking, trace=trace, read_materials=read_materials)
 
 
 def read_current_ticket_evidence(sessions: sessionmaker, ticket: SupportTicket, trace: RunTrace) -> dict:

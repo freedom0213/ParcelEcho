@@ -176,7 +176,7 @@ onMounted(load)
             <div><dt>订单编号</dt><dd>{{ ticket.order_number }}</dd></div>
             <div><dt>运单编号</dt><dd>{{ ticket.tracking_number || '暂无' }}</dd></div>
           </dl>
-          <RouterLink class="link" :to="{ path: '/buyer/tracking', query: { order: ticket.order_number } }">查看物流详情 →</RouterLink>
+          <RouterLink class="link" :to="{ path: '/buyer/tracking', query: { order: ticket.order_number, parcel: ticket.parcel_id ?? undefined } }">查看物流详情 →</RouterLink>
         </section>
         <section class="ticket-panel">
           <h2>工单信息</h2>

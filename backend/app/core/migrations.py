@@ -1,17 +1,18 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 
-from sqlalchemy import Column, DateTime, MetaData, String, Table, inspect, select
+from sqlalchemy import Column, DateTime, MetaData, String, Table, func, inspect, literal, select
 from sqlalchemy.engine import Engine
 
 from app.assistant.models import AssistantRunContext, BuyerConversation, BuyerExchange, SupportInvestigationResult
 from app.auth.models import AccountAudit
 from app.knowledge.models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
 from app.knowledge.search_index import SEARCH_REVISION, create_search_index
-from app.logistics.models import ShippingNotificationRead
+from app.logistics.models import Parcel, ParcelEvidence, ParcelScan, ShippingNotificationRead
+from app.orders.models import Order
 from app.prompts.defaults import SCENES
 from app.prompts.models import PromptTemplate, PromptVersion
-from app.tickets.models import (ReplyPublication, StaffReplyDraft, TicketAssignment, TicketForm, TicketRead,
+from app.tickets.models import (ReplyPublication, StaffReplyDraft, TicketAssignment, TicketForm, TicketParcel, TicketRead,
                                 VerificationRecord, VerificationTask)
 from .database import Base
 
@@ -35,11 +36,13 @@ TICKET_ASSIGNMENT_REVISION = "0011_ticket_assignment"
 STAFF_REPLY_DRAFT_REVISION = "0012_staff_reply_drafts"
 VERIFICATION_TASK_REVISION = "0013_verification_tasks"
 REPLY_PUBLICATION_REVISION = "0014_reply_publications"
+PARCEL_REVISION = "0015_parcel_scope"
+PARCEL_TABLES = (Parcel.__table__, ParcelScan.__table__, ParcelEvidence.__table__, TicketParcel.__table__)
 VERIFICATION_TABLES = (VerificationRecord.__table__, VerificationTask.__table__)
 MIGRATED_TABLES = (KNOWLEDGE_TABLES + PROMPT_TABLES + ASSISTANT_CONTEXT_TABLES + BUYER_CONVERSATION_TABLES
                    + TICKET_WORKFLOW_TABLES + SHIPPING_NOTIFICATION_TABLES + SUPPORT_INVESTIGATION_TABLES
                    + (TicketAssignment.__table__, StaffReplyDraft.__table__, ReplyPublication.__table__)
-                   + VERIFICATION_TABLES)
+                   + VERIFICATION_TABLES + PARCEL_TABLES)
 revisions = Table(
     "schema_migrations", MetaData(),
     Column("revision", String, primary_key=True),
@@ -153,4 +156,29 @@ def initialize_schema(engine: Engine) -> None:
             ReplyPublication.__table__.create(connection, checkfirst=True)
             connection.execute(revisions.insert().values(
                 revision=REPLY_PUBLICATION_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if PARCEL_REVISION not in applied:
+            Base.metadata.create_all(connection, tables=PARCEL_TABLES)
+            waybill = func.trim(Order.tracking_number)
+            connection.execute(Parcel.__table__.insert().from_select(
+                ["order_number", "tracking_number", "carrier", "status", "legacy"],
+                select(Order.number, waybill, Order.carrier, Order.status, literal(True)).where(waybill != ""),
+            ))
+            connection.exec_driver_sql("""
+                INSERT INTO ticket_parcels (ticket_id, parcel_id)
+                SELECT tickets.id, parcels.id FROM tickets
+                INNER JOIN parcels ON parcels.order_number = tickets.order_number AND parcels.legacy = 1
+            """)
+            # 既有订单导入仍填写旧运单字段，新增旧式订单时自动建立对应包裹。
+            connection.exec_driver_sql("""
+                CREATE TRIGGER IF NOT EXISTS create_legacy_parcel
+                AFTER INSERT ON orders
+                WHEN nullif(trim(NEW.tracking_number), '') IS NOT NULL
+                BEGIN
+                    INSERT INTO parcels (order_number, tracking_number, carrier, status, legacy)
+                    VALUES (NEW.number, trim(NEW.tracking_number), NEW.carrier, NEW.status, 1);
+                END
+            """)
+            connection.execute(revisions.insert().values(
+                revision=PARCEL_REVISION, applied_at=datetime.now(timezone.utc),
             ))

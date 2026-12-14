@@ -2,11 +2,11 @@ from datetime import date
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, case, func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session
 
 from app.auth.models import Account
-from app.logistics.models import TrackingEvent
+from app.logistics.parcels import EXCEPTION_SCANS, PARCEL_FACTS
 from app.tickets.models import Ticket, TicketForm
 from .models import Order
 
@@ -59,6 +59,7 @@ class SupportOrderPage(BaseModel):
 class OrderPackageSummary(BaseModel):
     """展示现有运单和最新扫描的最小字段。"""
 
+    id: int
     tracking_number: str
     carrier: str
     status: str
@@ -84,28 +85,29 @@ class SupportOrderDetail(SupportOrderRow):
 
 
 def _order_facts():
-    """按当前单运单数据提供列表与详情共用的查询口径。"""
-    scan = aliased(TrackingEvent)
-    latest_sequence = (select(scan.sequence).where(scan.order_number == Order.number)
-                       .order_by(scan.occurred_at.desc(), scan.sequence.desc()).limit(1)
-                       .correlate(Order).scalar_subquery())
+    """分别汇总包裹和工单，避免多对多联接放大计数。"""
+    parcels = PARCEL_FACTS.c
+    summary = (select(
+        parcels.order_number, func.count().label("package_count"),
+        func.max(parcels.tracking_number).label("tracking_number"),
+        func.count(func.distinct(parcels.status)).label("status_count"), func.max(parcels.status).label("status"),
+        func.max(case((parcels.status.in_(EXCEPTION_SCANS), 1), else_=0)).label("has_exception"),
+    ).group_by(parcels.order_number).subquery()).c
+    package_count = func.coalesce(summary.package_count, 0)
     ticket_count = (select(func.count()).select_from(Ticket).where(Ticket.order_number == Order.number)
                     .correlate(Order).scalar_subquery())
-    stage = func.coalesce(TrackingEvent.status, Order.status)
-    status = case((stage == "驿站代收", "待取件"), else_=stage)
-    tracking_number = func.nullif(func.trim(Order.tracking_number), "")
+    fallback = case((Order.status == "驿站代收", "待取件"), else_=Order.status)
+    status = case((summary.status_count > 1, "各包裹状态不同"), else_=func.coalesce(summary.status, fallback))
     buyer_label = func.substr(func.trim(Account.display_name), 1, 1).concat("**")
     # 当前数据库是单平台。后台权限在路由入口校验，字段只从此投影返回。
     return (select(
         Order.number, Order.product, buyer_label.label("buyer_label"), Order.ordered_on,
-        status.label("status"), tracking_number.label("tracking_number"),
-        case((tracking_number.is_(None), 0), else_=1).label("package_count"),
-        ticket_count.label("ticket_count"), (status == "运输异常").label("has_exception"),
-        Order.specification, Order.quantity, Order.total_cents, Order.carrier,
-        TrackingEvent.occurred_at.label("last_scan_at"),
+        status.label("status"), case((package_count == 1, summary.tracking_number)).label("tracking_number"),
+        package_count.label("package_count"), ticket_count.label("ticket_count"),
+        func.coalesce(summary.has_exception == 1, fallback.in_(EXCEPTION_SCANS)).label("has_exception"),
+        Order.specification, Order.quantity, Order.total_cents,
     ).join(Account, Account.id == Order.buyer_id)
-        .outerjoin(TrackingEvent, and_(TrackingEvent.order_number == Order.number,
-                                      TrackingEvent.sequence == latest_sequence)).subquery())
+        .outerjoin(summary.order_number.table, summary.order_number == Order.number).subquery())
 
 
 ORDER_FACTS = _order_facts()
@@ -116,8 +118,12 @@ def list_support_orders(db: Session, filters: SupportOrderQuery) -> SupportOrder
     facts = ORDER_FACTS.c
     query = select(ORDER_FACTS)
     if filters.q:
-        query = query.where(or_(*(field.icontains(filters.q, autoescape=True)
-                                 for field in (facts.number, facts.tracking_number, facts.product))))
+        parcels = PARCEL_FACTS.c
+        matching_parcel = select(parcels.id).where(
+            parcels.order_number == facts.number, parcels.tracking_number.icontains(filters.q, autoescape=True),
+        ).correlate(ORDER_FACTS).exists()
+        query = query.where(or_(facts.number.icontains(filters.q, autoescape=True),
+                                facts.product.icontains(filters.q, autoescape=True), matching_parcel))
     if filters.buyer:
         query = query.where(facts.buyer_label.icontains(filters.buyer, autoescape=True))
     if filters.status:
@@ -146,7 +152,9 @@ def support_order_detail(db: Session, number: str) -> SupportOrderDetail:
     tickets = db.execute(select(Ticket.id, func.coalesce(TicketForm.title, "包裹签收核实").label("title"), Ticket.status)
                          .outerjoin(TicketForm, TicketForm.ticket_id == Ticket.id)
                          .where(Ticket.order_number == number).order_by(Ticket.id.desc())).mappings()
+    packages = db.execute(select(PARCEL_FACTS).where(PARCEL_FACTS.c.order_number == number)
+                          .order_by(PARCEL_FACTS.c.id)).mappings()
     return SupportOrderDetail.model_validate({
-        **row, "packages": [OrderPackageSummary.model_validate(row)] if row["tracking_number"] else [],
+        **row, "packages": [OrderPackageSummary.model_validate(package) for package in packages],
         "tickets": [OrderTicketSummary.model_validate(ticket) for ticket in tickets],
     })

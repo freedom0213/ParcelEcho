@@ -108,6 +108,7 @@ export interface StaffReplyDraft extends StaffReplyDraftContent {
 export interface BuyerTicketSummary extends Ticket {
   product: string
   tracking_number: string
+  parcel_id?: number | null
   title: string
   created_at: string | null
   unread_reply: boolean
@@ -163,6 +164,7 @@ export interface SupportTicket extends BuyerTicket, TicketAccess {
   investigation_id: string | null
   question: string | null
   tracking_number: string | null
+  parcel_id?: number | null
   assignments: TicketAssignment[]
   evidence: {
     运单号: string
@@ -195,7 +197,37 @@ export interface SupportOrderDetail extends SupportOrderRow {
   specification: string
   quantity: number
   total_cents: number
-  packages: { tracking_number: string; carrier: string; status: string; last_scan_at: string | null }[]
+  packages: (ParcelChoice & { last_scan_at: string | null })[]
+  tickets: { id: number; title: string; status: string }[]
+}
+
+export interface ParcelChoice {
+  id: number
+  tracking_number: string
+  carrier: string
+  status: string
+}
+
+export interface SupportParcelRow extends ParcelChoice {
+  order_number: string
+  buyer_label: string
+  last_scan_at: string | null
+  last_location: string | null
+  ticket_count: number
+  alerts: string[]
+}
+
+export interface SupportParcelPage {
+  items: SupportParcelRow[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface SupportParcelDetail extends SupportParcelRow {
+  events: TrackingEvent[]
+  evidence: { id: string; kind: string; location: string; summary: string;
+    scan_sequence: number; scan_at: string; source: string }[]
   tickets: { id: number; title: string; status: string }[]
 }
 export function ticketTime(value: string) {

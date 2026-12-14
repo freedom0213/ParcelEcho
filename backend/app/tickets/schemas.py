@@ -39,6 +39,7 @@ class BuyerTicket(TicketSummary):
 class BuyerTicketSummary(TicketSummary):
     product: str
     tracking_number: str
+    parcel_id: int | None = None
     title: str
     created_at: str | None
     unread_reply: bool
@@ -116,6 +117,7 @@ class SupportTicket(BuyerTicket, TicketAccess):
     evidence_version: EvidenceVersion
     pending_follow_up_ids: list[int]
     tracking_number: str | None
+    parcel_id: int | None = None
     assignments: list[TicketAssignmentView]
     verification_records: list["VerificationRecordView"]
     reply_publications: list["ReplyPublicationView"]
@@ -160,6 +162,7 @@ class LegacyTicketConfirmation(BaseModel):
 
 class CreateTicket(TicketDraft):
     order_number: str = Field(min_length=1, max_length=64)
+    parcel_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
 
 
 class SupportTicketSummary(TicketSummary, TicketAccess):

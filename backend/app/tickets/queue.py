@@ -5,9 +5,11 @@ from sqlalchemy.orm import aliased
 
 from app.assistant.models import AssistantRunContext, InvestigationRun, SupportInvestigationResult
 from app.auth.models import Account
+from app.logistics.models import Parcel
 from app.orders.models import Order
 
-from .models import PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm, VerificationTask
+from .models import (PUBLIC_TICKET_EVENT_KINDS, Ticket, TicketAssignment, TicketCase, TicketEvent, TicketForm,
+                     TicketParcel, VerificationTask)
 from .schemas import TicketQueueQuery
 
 
@@ -50,9 +52,15 @@ def _ticket_facts():
         .order_by(InvestigationRun.started_at.desc(), InvestigationRun.number.desc()).limit(1)
         .correlate(Ticket).scalar_subquery()
     )
+    scoped_tracking = (select(Parcel.tracking_number).join(TicketParcel, TicketParcel.parcel_id == Parcel.id)
+                       .where(TicketParcel.ticket_id == Ticket.id, Parcel.order_number == Ticket.order_number)
+                       .correlate(Ticket).scalar_subquery())
+    only_tracking = (select(func.max(Parcel.tracking_number)).where(Parcel.order_number == Ticket.order_number)
+                     .having(func.count() == 1).correlate(Ticket).scalar_subquery())
     return (select(
         Ticket.id, Ticket.status, Ticket.assignee_id, Ticket.priority, Ticket.order_number,
-        Order.tracking_number, func.coalesce(TicketForm.title, "包裹签收核实").label("title"),
+        func.coalesce(scoped_tracking, only_tracking).label("tracking_number"),
+        func.coalesce(TicketForm.title, "包裹签收核实").label("title"),
         func.coalesce(TicketForm.issue_type, "签收核实").label("issue_type"),
         TicketEvent.kind.label("latest_event_kind"), TicketEvent.occurred_at.label("latest_event_at"),
         TicketEvent.id.label("latest_event_id"), func.coalesce(reopen == "reopen_requested", False).label("reopen_pending"),

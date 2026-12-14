@@ -20,6 +20,14 @@ class Ticket(Base):
     priority: Mapped[str] = mapped_column(server_default="普通")
 
 
+class TicketParcel(Base):
+    """记录工单明确关联的包裹，兼容未关联运单的历史工单。"""
+
+    __tablename__ = "ticket_parcels"
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), primary_key=True)
+    parcel_id: Mapped[int] = mapped_column(ForeignKey("parcels.id"), index=True)
+
+
 class TicketAssignment(Base):
     """记录领取和转派的实际人员、理由及接收人。"""
 

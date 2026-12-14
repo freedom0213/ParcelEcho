@@ -18,7 +18,8 @@ class InvestigationState(TypedDict, total=False):
     outcome: dict
 
 
-def investigate(sessions, number: str, read_tracking, trace=None, model=None, question: str = "") -> dict:
+def investigate(sessions, number: str, read_tracking, trace=None, model=None, question: str = "",
+                *, read_materials=signature_materials) -> dict:
     """在独立签收调查子图中，按最新签收证据选择下一项查询。"""
     agent = "物流调查子 Agent"
 
@@ -60,7 +61,7 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
         def query():
             """读取当前运单的签收材料。"""
             with sessions() as db:
-                return signature_materials(db, state["number"], scan, kinds)
+                return read_materials(db, state["number"], scan, kinds)
 
         evidence = run_step("read_station_records" if station else "read_delivery_proof",
                              query, lambda rows: "；".join(

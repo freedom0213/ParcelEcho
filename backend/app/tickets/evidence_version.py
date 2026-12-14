@@ -4,29 +4,30 @@ import json
 from hashlib import sha256
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.logistics.parcels import parcel_evidence, tracking_for_parcel
 from app.logistics.repository import list_events
-from app.logistics.signature import SignatureEvidence
 from app.orders.models import Order
+from . import repository
 from .models import Ticket, TicketEvent
 
 
 def evidence_version(db: Session, ticket: Ticket, events: list[TicketEvent]) -> str:
     """对工单进展、核实事项状态、物流扫描和签收凭证生成稳定摘要。"""
     order = db.get(Order, ticket.order_number)
-    scans = list_events(db, ticket.order_number)
-    evidence = SignatureEvidence
-    documents = db.execute(select(evidence.scan_sequence, evidence.kind, evidence.evidence_id,
-                                  evidence.location, evidence.summary)
-                           .where(evidence.order_number == ticket.order_number)
-                           .order_by(evidence.scan_sequence, evidence.kind))
+    parcel = repository.ticket_parcel(db, ticket)
+    # 旧运单保留版本计算所用的原始节点名和订单快照。
+    scans = (list_events(db, ticket.order_number) if parcel.legacy else tracking_for_parcel(db, parcel).events) if parcel else []
+    documents = [(item.scan_sequence, item.kind, item.evidence_id, item.location, item.summary)
+                 for item in parcel_evidence(db, parcel)] if parcel else []
+    scope = ((parcel.tracking_number, order.status) if parcel.legacy and order
+             else (parcel.tracking_number, parcel.status, parcel.id)) if parcel else None
     snapshot = (
         ticket.id, ticket.order_number, ticket.status, events[-1].id if events else None,
-        (order.tracking_number, order.status) if order else None,
+        scope,
         [(scan.sequence, scan.occurred_at, scan.status, scan.location, scan.source, scan.description) for scan in scans],
-        [tuple(row) for row in documents],
+        documents,
     )
     completed = [event.id for event in events if event.kind == "verification_note" and event.outcome == "follow_up_completed"]
     # 没有完成记录的工单保持既有证据版本，避免升级时让无关草稿过期。

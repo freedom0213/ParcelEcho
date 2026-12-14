@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { api, type BuyerTicket, type Order } from '../../api/client'
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, type BuyerTicket, type Order, type ParcelChoice } from '../../api/client'
 import BuyerIcon from './BuyerIcon.vue'
 import BuyerTicketBadge from './BuyerTicketBadge.vue'
 
-const props = defineProps<{ orderNumber?: string; investigationId?: string; initialDescription?: string }>()
+const props = defineProps<{ orderNumber?: string; parcelId?: number; investigationId?: string; initialDescription?: string }>()
 const emit = defineEmits<{ close: []; created: [ticket: BuyerTicket] }>()
 const dialog = ref<HTMLDialogElement>()
 const orders = ref<Order[]>([])
 const selected = ref(props.orderNumber ?? '')
 const selectedOrder = computed(() => orders.value.find(item => item.number === selected.value))
+const parcels = ref<ParcelChoice[]>([])
+const chosenParcel = ref<number | ''>('')
+const parcelLoading = ref(false)
+const parcelError = ref('')
+const parcelReload = ref(0)
+const readyForParcel = computed(() => !parcelLoading.value && !parcelError.value
+  && (parcels.value.length <= 1 || !props.investigationId && Boolean(chosenParcel.value)))
 const search = ref('')
 const matching = computed(() => {
   const needle = search.value.trim().toLowerCase()
@@ -41,14 +48,14 @@ function close() {
   if (!pending.value) dialog.value?.close()
 }
 async function submit() {
-  if (pending.value || !selectedOrder.value || !kind.value || !title.value.trim() || !description.value.trim()) return
+  if (pending.value || !selectedOrder.value || !readyForParcel.value || !kind.value || !title.value.trim() || !description.value.trim()) return
   pending.value = true
   error.value = ''
   const draft = { title: title.value.trim(), issue_type: kind.value, text: description.value.trim() }
   try {
     result.value = props.investigationId
       ? await api<BuyerTicket>('/investigations/' + encodeURIComponent(props.investigationId) + '/ticket', draft)
-      : await api<BuyerTicket>('/buyer/tickets', { ...draft, order_number: selected.value })
+      : await api<BuyerTicket>('/buyer/tickets', { ...draft, order_number: selected.value, parcel_id: chosenParcel.value || undefined })
     emit('created', result.value)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '暂时无法创建工单。'
@@ -56,6 +63,26 @@ async function submit() {
     pending.value = false
   }
 }
+watch([selectedOrder, parcelReload], async ([order], _old, onCleanup) => {
+  chosenParcel.value = ''
+  parcels.value = []
+  parcelError.value = ''
+  parcelLoading.value = Boolean(order)
+  if (!order) return
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const rows = await api<ParcelChoice[]>('/orders/' + encodeURIComponent(order.number) + '/parcels')
+    if (!active) return
+    parcels.value = rows
+    if (rows.length === 1) chosenParcel.value = rows[0]!.id
+    else if (props.parcelId && rows.some(row => row.id === props.parcelId)) chosenParcel.value = props.parcelId
+  } catch (cause) {
+    if (active) parcelError.value = cause instanceof Error ? cause.message : '无法读取关联运单。'
+  } finally {
+    if (active) parcelLoading.value = false
+  }
+}, { immediate: true })
 onMounted(() => { dialog.value?.showModal(); void load() })
 </script>
 
@@ -81,7 +108,7 @@ onMounted(() => { dialog.value?.showModal(); void load() })
           <p v-else-if="loadError" role="alert">{{ loadError }} <button type="button" class="inline" @click="load">重试</button></p>
           <div v-else-if="selectedOrder" class="order-summary">
             <span class="order-icon"><BuyerIcon name="box" /></span>
-            <div><strong>{{ selectedOrder.product }}</strong><small>{{ selectedOrder.number }}<template v-if="selectedOrder.tracking_number"> · {{ selectedOrder.tracking_number }}</template> · {{ selectedOrder.status }}</small></div>
+            <div><strong>{{ selectedOrder.product }}</strong><small>{{ selectedOrder.number }}<template v-if="parcels.length === 1"> · {{ parcels[0]?.tracking_number }}</template></small></div>
             <button v-if="!investigationId" type="button" class="inline" @click="selected = ''; search = ''">更换</button>
           </div>
           <p v-else-if="investigationId" role="alert">当前调查没有可关联的订单，请回到对话确认订单。</p>
@@ -96,13 +123,22 @@ onMounted(() => { dialog.value?.showModal(); void load() })
             </div>
           </template>
         </fieldset>
+        <p v-if="parcelLoading" role="status">正在读取关联运单…</p>
+        <p v-else-if="parcelError" role="alert">{{ parcelError }} <button type="button" class="inline" @click="parcelReload++">重试</button></p>
+        <p v-else-if="parcels.length > 1 && investigationId" role="status">该订单有多个包裹。请从「我的工单」创建工单并选择目标运单。</p>
+        <label v-else-if="parcels.length > 1">目标包裹
+          <select v-model="chosenParcel" required :disabled="pending">
+            <option value="" disabled>请选择问题对应的运单</option>
+            <option v-for="item in parcels" :key="item.id" :value="item.id">{{ item.tracking_number }} · {{ item.status }}</option>
+          </select>
+        </label>
         <label>问题类型<select v-model="kind" required :disabled="pending"><option value="" disabled>请选择问题类型</option><option v-for="item in kinds" :key="item">{{ item }}</option></select></label>
         <label>工单标题<input v-model="title" maxlength="80" required :disabled="pending" placeholder="简要概括需要解决的问题"></label>
         <label>问题描述<textarea v-model="description" maxlength="1500" rows="4" required :disabled="pending" placeholder="请描述遇到的情况和希望获得的帮助"></textarea></label>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div class="actions">
           <button type="button" class="button" :disabled="pending" @click="close">取消</button>
-          <button type="submit" class="button primary" :disabled="pending || !selectedOrder || !title.trim() || !description.trim() || !kind">{{ pending ? '提交中…' : '提交工单' }}</button>
+          <button type="submit" class="button primary" :disabled="pending || !selectedOrder || !readyForParcel || !title.trim() || !description.trim() || !kind">{{ pending ? '提交中…' : '提交工单' }}</button>
         </div>
       </form>
     </dialog>
