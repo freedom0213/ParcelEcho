@@ -28,3 +28,18 @@ export function toolLabel(tool: string) {
 export function readInvestigations(number = '') {
   return api<Overview>('/support/assistant' + (number.trim() ? '?number=' + encodeURIComponent(number.trim()) : ''))
 }
+
+export function recordedReport(run: Run) {
+  if (run.steps.some(step => step.agent === '客服签收调查')) {
+    return run.status === '完成' ? run.number : undefined
+  }
+  const reuse = run.steps.find(step => step.tool === 'reuse_signature_investigation' && step.status === '成功')
+  return reuse?.evidence.match(/^使用签收调查 ([a-f0-9]{32}) 的原始证据$/i)?.[1]
+}
+
+export function runScene(run: Run) {
+  if (run.steps.some(step => step.agent === '客服签收调查')) return '客服签收调查'
+  if (run.context?.prompt_key === 'support_ticket_draft') return '客服工单草稿'
+  if (run.context?.prompt_key === 'buyer_logistics_reply') return '买家物流问答'
+  return '历史运行'
+}
