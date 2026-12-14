@@ -1,0 +1,74 @@
+.desk .config-page { max-width: 1360px; margin: auto; padding: 36px var(--space) 64px; overflow-wrap: anywhere; }
+.desk .config-page :where(h1,h2,h3,p,ul,dl,dd) { margin: 0; padding: 0; }
+.config-header,.config-document-head,.config-actions,.config-form-footer { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.config-header,.config-document-head { justify-content: space-between; }
+.config-header { margin-bottom: 24px; }
+.config-header h1 { font-size: 25px; font-weight: 700; }
+.desk :is(.config-page,.support-dialog) :is(.config-button,.config-primary) {
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center; padding: 7px 12px;
+  border: 1px solid var(--edge); border-radius: 8px; font: inherit; font-size: 13px;
+  color: var(--staff-ink); background: var(--staff-panel); text-decoration: none;
+}
+.desk :is(.config-page,.support-dialog) .config-primary { background: var(--staff-ink); color: var(--staff-panel); font-weight: 600; border-color: transparent; }
+.desk :is(.config-page,.support-dialog) .config-primary:hover:not(:disabled) { opacity: .85; }
+.desk .config-button:hover:not(:disabled) { background: var(--soft); }
+.desk :is(.config-page,.support-dialog) button:disabled { opacity: .5; cursor: default; }
+.config-scenes { display: flex; gap: 6px; flex-wrap: wrap; width: fit-content; background: var(--soft); padding: 4px; border-radius: 9px; margin-bottom: 28px; }
+.config-scenes a { padding: 6px 12px; border-radius: 6px; color: var(--muted); text-decoration: none; font-weight: 550; }
+.config-scenes a:hover { color: var(--staff-ink); }
+.config-scenes a[aria-current=page] { color: var(--staff-ink); background: var(--staff-panel); box-shadow: 0 0 0 1px var(--line); }
+.config-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(184px,245px); gap: clamp(22px,4vw,58px); }
+.config-document,.config-history { min-width: 0; }
+.config-document-head { margin-bottom: 22px; align-items: flex-start; }
+.config-document-head h2,.model-identity h2 { font-size: 23px; font-weight: 650; }
+.config-document-head p { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.config-state { color: var(--muted); font-size: 12px; }
+.config-state::before { content: ''; display: inline-block; margin-inline-end: 6px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
+.config-state[data-state=生效中] { color: light-dark(#087761,#5dd9ba); }
+.config-state[data-state=草稿] { color: light-dark(#945e11,#f7bc67); }
+.desk .config-content { padding-block: 18px; border-top: 1px solid var(--line); max-width: 72em; white-space: pre-wrap; line-height: 1.9; font-size: 15px; overflow-wrap: anywhere; }
+.config-history { border-left: 1px solid var(--line); padding-left: 19px; align-self: start; }
+.config-history h2,.model-layout h3 { font-size: 16px; font-weight: 650; margin-bottom: 11px; }
+.desk .config-version {
+  display: grid; grid-template-columns: 1fr auto; gap: 3px 9px; text-align: left;
+  width: 100%; padding: 9px 10px; color: var(--staff-ink); border: 0; background: transparent; border-radius: 7px;
+}
+.config-version:hover { background: var(--soft); }
+.desk .config-version[aria-current] { background: var(--selected); }
+.config-version time { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.config-history > .config-button { margin-top: 8px; }
+.config-field { display: grid; gap: 7px; color: var(--staff-ink); font-size: 13px; font-weight: 550; }
+.desk .config-field textarea {
+  width: 100%; padding: 11px 13px; background: var(--soft); border: 1px solid transparent; border-radius: 9px;
+  color: var(--staff-ink); font: inherit; font-weight: 400; line-height: 1.75; resize: vertical;
+}
+.desk .config-field textarea:focus { border-color: var(--staff-muted); outline: none; }
+.config-form-footer { justify-content: flex-end; margin-top: 12px; }
+.config-form-footer small { margin-right: auto; color: var(--muted); }
+.config-notice { color: light-dark(#087761,#5dd9ba); margin-top: 12px; }
+.desk .support-dialog:has(.config-primary),.desk .support-dialog:has(.config-primary) :is(.support-dialog-body,.support-dialog-foot,h2) {
+  background: var(--staff-panel); color: var(--staff-ink); border-color: var(--line);
+}
+.config-dialog-fields { display: grid; gap: 14px; }
+.config-preview-output small { color: var(--muted); }
+.model-identity { display: flex; gap: 14px; align-items: center; padding: 18px 0 25px; border-bottom: 1px solid var(--line); }
+.desk .model-identity > svg { width: 32px; height: 32px; color: var(--staff-ai); }
+.model-layout { display: grid; grid-template-columns: minmax(220px,1fr) minmax(0,1.55fr); gap: clamp(28px,5vw,72px); margin-top: 24px; }
+.model-facts { display: grid; gap: 16px; margin-bottom: 20px; }
+.model-facts dt,.model-tools code { color: var(--muted); font-size: 12px; }
+.model-facts dd { margin-top: 4px; font-size: 15px; }
+.model-tools { list-style: none; }
+.model-tools li { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.model-tools strong { font-weight: 550; }
+@media (max-width: 1000px) {
+  .config-layout,.model-layout { grid-template-columns: minmax(0,1fr); }
+  .config-history { border-left: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
+}
+@media (max-width: 620px) {
+  .desk .config-page { padding-top: 22px; }
+  .config-document-head { gap: 12px; }
+}
+
+.config-active-link { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.desk .config-history h2,.desk .model-layout h3 { margin-bottom: 12px; }
+.desk .config-notice { margin-top: 12px; }
