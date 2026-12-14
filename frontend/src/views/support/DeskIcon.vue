@@ -20,6 +20,10 @@ const paths: Record<string,string> = {
   filter:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   sort:'M3 6h12M3 12h9m-9 6h6m9-11v13m-4-4 4 4 4-4',
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 6 0 0 1 16 0',
+  calendar:'M6 4v4m12-4v4M3 10h18M5 6h14q2 0 2 2v11q0 2-2 2H5q-2 0-2-2V8q0-2 2-2z',
+  message:'M4 4h16v12H9l-5 4z',
+  follow:'M12 22s7-7 7-13a7 7 0 1 0-14 0c0 6 7 13 7 13zm0-10a3 3 0 1 1 0-6 3 3 0 1 1 0 6z',
+  bolt:'m14 2-9 12h6l-1 8 9-12h-6z',
   check:'m4 12 5 5L20 6',
 }
 </script>
