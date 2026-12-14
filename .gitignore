@@ -11,3 +11,4 @@ frontend/dist/
 *.sqlite
 *.sqlite3
 *.sqlite3-*
+/backend/data/staff-acceptance-accounts.json
