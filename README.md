@@ -1,137 +1,55 @@
 # 件有回音 · ParcelEcho
 
-件有回音是一款面向本机求职演示的订单物流 AI 客服助手。买家端支持订单、物流时间线和路线查询，客服端通过独立入口进入工单工作台。
+订单物流 AI 客服助手。买家端查订单、看物流、向 AI 客服提问；客服端在工单工作台用 AI 调查取证、起草回复。
 
-## 14 秒演示 · 显示已签收，但我没收到
+一句话设计原则：**AI 负责查证与起草，人负责确认与发布。**
 
-买家反馈签收争议 → 管理员回看调查证据 → 客服确认发布 → 买家看到回复。画面来自同一张演示工单的实际页面，调查步骤读取已保存的运行记录。
+技术栈：Python 3.13 · FastAPI · SQLAlchemy 2 / SQLite · LangChain 1.x · LangGraph · DeepSeek · Milvus + BGE-M3 · 高德 JS API ｜ Vue 3.5 · TypeScript · Vite 7 · Tailwind CSS 4
 
-![ParcelEcho 签收争议处理演示。从买家反馈、调查证据到客服发布和买家查看进展](assets/readme/signature-dispute.gif)
+## 演示
 
-## 本机启动与验收
+买家选中一笔订单，问「这单现在运到哪里了？」。主 Agent 调用物流工具读取记录并流式作答，右侧「本轮执行记录」标出调了什么工具、哪一步完成。
 
-客服端使用双层导航和独立工单详情。部分图标、表格、按钮及弹窗继续沿用 [TailAdmin Vue 免费版](https://github.com/TailAdmin/vue-tailwind-admin-dashboard/tree/a129ef53946f24eb69cd19bd1819bac869cc27de) 的组件，原始 MIT 许可见 `frontend/public/licenses/tailadmin-vue.txt`。
+![AI 客服查物流：选择订单、输入问题，流式答复并列出本轮执行记录](assets/readme/ai-logistics.gif)
 
-在 Windows PowerShell 中进入项目根目录并运行启动脚本。已验证的本机环境为 Python 3.13.9、Node.js 24.13.0 和 npm 11.6.2。
+## 买家端
 
-```powershell
-Set-Location -LiteralPath 'D:\Vibe-coding\E-commerce-multi-agent'
-.\start.ps1
-```
+- **首页**：包裹概览（待收货 / 运输中 / 待取件 / 物流异常）、高德地图上的包裹分布、当前关注包裹与最近订单。
+- **物流追踪**：配送阶段进度、地图节点与路线、逐条扫描时间线。
+- **AI 客服**：自然语言查订单与物流、核对签收记录，答复附业务卡片与本轮执行记录。
+- **服务工单 / 消息中心**：提交问题、查看客服回复与处理进度。
 
-打开 [买家登录页](http://127.0.0.1:8765/login) 或 [客服登录页](http://127.0.0.1:8765/manage/login)。脚本首次运行时创建项目虚拟环境、安装锁定依赖并构建 Vue 页面，需要联网下载依赖。日常启动由 FastAPI 在同一个本机端口提供页面和 API。修改前端或更新依赖后，用 ` .\start.ps1 -Setup` 重新安装和构建。前台运行时按 Ctrl+C 停止。若登录地址已经可以打开，直接使用正在运行的实例即可。
+![买家首页：包裹概览、地图上的包裹分布与当前关注卡片](assets/readme/buyer-home.png)
 
-| 演示账号 | 密码 | 预期结果 |
-|---|---|---|
-| buyer01（林禾） | ParcelDemo123 | 登录后进入买家首页，包含 PE-1001 至 PE-1005 五笔演示订单。 |
-| buyer02（周予） | ParcelDemo123 | 只有 PE-2001；直接打开 [PE-1001](http://127.0.0.1:8765/buyer/orders/PE-1001) 显示“订单不存在或不可见”。 |
-| support01（小舟） | ParcelDemo123 | 以普通客服身份登录，默认进入工作台，可查看工单和已发布知识。 |
+![物流追踪：配送阶段、地图节点与扫描时间线](assets/readme/buyer-tracking.png)
 
-买家登录页可点击演示账号按钮填入凭证，客服登录页手动输入账号和密码。刷新页面可保留登录，访问受保护页面时，未登录会回到对应入口。普通窗口和无痕窗口可分别登录不同账号。
+![AI 客服：答复下方附订单卡片，右侧列出本轮执行记录](assets/readme/buyer-assistant.png)
 
-需要维护知识库、管理 Prompt 或查看全局 AI 调查时，从项目根目录在交互式终端另建管理员。首次登录需要更改临时密码。
+![服务工单：提交订单问题，查看客服回复与处理进度](assets/readme/buyer-tickets.png)
 
-```powershell
-Push-Location backend
-try { & .\.venv\Scripts\python.exe -m app.auth.bootstrap_admin your-admin '管理员姓名' } finally { Pop-Location }
-```
+## 客服端
 
-初始化只创建首位管理员，密码由终端隐藏输入，已有客服账号保留原权限。导入知识、Prompt 和通过全局入口查看追踪请使用管理员账号。
+- **工作台**：待处理队列按「买家有新进展 / 我在跟进 / 公共待领取」分组。
+- **工单详情**：买家原话、物流证据、公开进展，与右侧 **AI 助手**并排。
+- **AI 签收调查**：读物流扫描与凭证，给出「已查到 / 待核实 / 建议下一步」，可展开「查看实际工具调用」。
+- **回复草稿**：AI 起草的回复仅供客服审核；草稿绑定证据版本，证据更新后旧稿不可发布。
 
-运行后端回归测试（在项目根目录）：
+![客服工作台：待处理队列与最近活动](assets/readme/support-home.png)
 
-```powershell
-Push-Location backend
-try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
-```
+![工单详情：右侧 AI 助手给出签收调查结果，可展开实际工具调用](assets/readme/support-ticket.png)
 
-数据在首次启动时写入 `backend/data/parcel.db`，普通重启补齐缺少的样例并保留已有记录；测试使用独立临时数据库。可从 `backend/app/orders/router.py` 顺着 `service.py`、`repository.py` 查看一笔订单请求如何经过权限校验并读取 SQLite。
+## Agent 设计
 
-## 第二阶段 · 高德在线地图与物流联动
-
-登录高德开放平台控制台，在「应用管理」创建应用并添加 Key，服务平台选「Web端（JS API）」。保存页面生成的 **Key** 和 **安全密钥**。如果配置了域名白名单，使用与浏览器访问地址一致且控制台允许的本地地址。 [高德申请指引](https://lbs.amap.com/api/javascript-api-v2/prerequisites)
-
-新建 `backend/.env.amap`，按下列 JSON 格式填入凭证。保存后刷新订单详情即可。也可在启动服务的终端设置同名环境变量，环境变量优先。
-
-```json
-{
-  "AMAP_WEB_KEY": "你的 Web 端 Key",
-  "AMAP_SECURITY_CODE": "你的安全密钥"
-}
-```
-
-网页只接收 Web Key，FastAPI 通过同源代理附加安全密钥。凭证留在本机环境中。缺少配置或地图服务不可用时，页面继续显示物流时间线和最后记录地点。 [高德安全密钥代理说明](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode)
-
-### 验收
-
-1. 启动服务后，用 `buyer01` 登录，打开 [PE-1001 便携手冲咖啡壶](http://127.0.0.1:8765/buyer/orders/PE-1001)。在项目根目录另开一个 PowerShell 窗口。
-2. 运行 `.\logistics.ps1 reset`，将这张演示订单恢复到“运输中 · 上海青浦转运中心”。时间线显示两条已发生记录，地图显示后续计划节点。
-3. 保持物流追踪页打开，运行 `.\logistics.ps1 advance`。页面会补齐苏州、合肥和信阳的模拟中转扫描，最新节点变为“派送中 · 罗山江淮配送点”。
-4. 再推进一次，运单阶段变为“待取件”，时间线出现“驿站代收 · 华北水利水电大学江淮校区菜鸟驿站”。地图终点使用校区点位。
-5. 可继续推进到同一驿站的取件记录。此时状态变为“已签收”，地图位置保持在驿站；在最后节点继续推进不会产生重复记录。再次运行 reset 即可复演。
-
-脚本默认只修改 PE-1001 的物流事件和订单状态。可用 `.\logistics.ps1 advance -Order PE-1002` 指定另一笔演示订单。高德提供在线底图，实线连接已扫描节点，浅色虚线连接已知的后续节点。卡车代表最近有坐标的扫描位置。PE-1003 可演示跨城运输，PE-1004 可演示上门签收，PE-1005 可演示运输异常。
-
-## 第三阶段 · 用 AI 查物流
-
-在 `backend/.env.deepseek` 写入一行新的 DeepSeek API Key（仅密钥本身）。该文件受 Git 忽略，保存后可以直接重新发送问题，也可以在启动后端前设置 `DEEPSEEK_API_KEY`。本机文件优先。模型使用 `deepseek-flash`，凭证只由后端读取。
-
-1. 用 `buyer01` 登录。从首页问“你能做什么？”，进入「回音助手」查看答复。
-2. 打开 PE-1001，点「问问这笔订单」，发送“这单现在运到哪里了？”。回复下方的「本次查询」应显示「查询物流」，答案应匹配订单详情的最新物流节点。
-3. 在同一个终端项目目录运行 `.\logistics.ps1 advance` 推进一步，再问一次。用 `.\logistics.ps1 reset` 可恢复起点。
-
-没有选择订单时，助手可以列出当前买家自己的订单以便确认。已完成的问答保存在本机数据库中，同一买家在不同浏览器登录后可读取同一份历史。回复生成时逐段显示，切换关联订单会开始新的会话。
-
-## 第四阶段 · 验收签收争议
-
-1. 用 `buyer01` 登录。打开 PE-1002，从「问问这笔订单」发送「显示签收了，但我没收到」。该运单有驿站待取件回执，答复应说明可前往领取。
-2. 用 `.\logistics.ps1 advance` 将 PE-1001 推到「驿站代收」。若从起点开始，需要推进两次。对 PE-1001 发送同一句话，答复应指出缺少入库记录，仍需人工核实。
-3. 用已初始化的管理员账号打开「AI 管理 → 调查记录」。按订单号或调查编号查找。普通客服可从关联工单查看买家调查的业务摘要。
-
-## 第五阶段 · 验收人工核实工单
-
-1. 用 `buyer01` 打开 PE-1001。物流需要停留在「驿站代收」。从起点推进两次即可到达这一步。点击「问问这笔订单」，输入「显示签收了，但我没收到」。
-2. 在助手回复下点「提交人工核实」，检查工单描述后点「提交工单」，再打开「查看工单详情」。
-3. 用无痕窗口登录 `support01`，在「工单管理 → 待领取」打开并领取该工单。核对买家原话、运单、签收记录和待核实事项，点击「开始核实」。
-4. 在项目根目录运行下面的脚本，将 `1` 替换为新工单号。然后在客服详情点击「刷新工单」，阅读模拟驿站反馈。
-
-```powershell
-.\station-feedback.ps1 -Ticket 1 -Result found
-```
-
-5. 客服在「订单与物流」点击「核对物流证据」，展开「查看原始记录」，核对签收扫描、凭证和最近驿站反馈。点击「按建议生成草稿」，审核后填入回复框，按需编辑并发布。也可以直接手写回复。买家刷新工单详情后，可以看到公开回复和「待买家确认」。
-6. 买家点「确认已解决」，再点「确认结单」。两端刷新后显示「已解决」。物流时间线仍保留「驿站代收」记录。
-
-可先用 `-Result missing` 验证另一条分支。客服发布「暂未找到」后，工单进入「待买家补充」。买家在工单详情留言后，工单回到「核实中」，客服刷新列表会看到「买家已补充」。此时可以再用 `found` 模拟新的核实结果。每次复演可重新发起一次 AI 调查。
-
-也可用 PE-1005 新建「物流异常」工单，在客服端核对最近的运输异常扫描和上一条物流记录。没有承运方异常标记时，运输中满 48 小时未更新会提示客服核查交接。按建议发布「同步进展，继续核实」后，买家能看到公开回复，工单仍处于「核实中」。
-
-「包裹破损」工单可以在「订单与物流」点击「核对破损材料」，对照买家初始陈述、后续补充和最近的物流扫描。客服可以先请买家用文字说明还缺的细节，买家补充后再同步核实进展。
-
-### 客服工作台验收
-
-| 场景 | 准备演示数据 | 预期结果 |
-| --- | --- | --- |
-| 签收争议 | 将 PE-1001 推进到驿站代收。买家从 AI 回复提交人工核实，客服开始核实后用驿站反馈脚本写入 `found`。 | 核对结果能展开驿站反馈，按建议起草并发布后，买家可确认解决。 |
-| 物流异常 | 以 PE-1005 创建「物流异常」工单。若该订单已推进，可用 `./logistics.ps1 reset -Order PE-1005` 恢复演示轨迹。 | 客服看到承运方的运输异常扫描。发布进展后，工单保持「核实中」。 |
-| 包裹破损 | 以 PE-1004 创建「包裹破损」工单，描述外箱破损。收到客服请求后，用文字补充商品的情况。 | 队列标记「买家已补充」，核对页能展开两次陈述，草稿根据补充内容同步进展。 |
-
-用 PE-1005 验证草稿保护时，先核对证据、生成并填入草稿，再用 `./logistics.ps1 advance -Order PE-1005` 推进物流，然后点击「发布回复」。旧草稿不会发给买家，回复框保留编辑内容。点击「重新核对当前依据」，检查最新记录后选择「已核对，保留此稿」，再发布。客服端「使用必看」也列出了这三条演示路径。
-
-在「签收核实」工单打开「工单 AI 助手 → AI 签收调查」，可以让模型根据签收扫描选择补查凭证和驿站反馈。展开「查看实际工具调用」可检查查询结果，点击「用本次调查起草」可直接复用查到的证据。重新打开调查标签可以回看最近结果，证据更新后需要重新调查再起草。可使用 PE-1002 核对待取件凭证，用 PE-1001 核对凭证缺失和驿站后来找到包裹的情况，也可用 PE-1004 验证上门签收凭证。发布给买家的内容仍由客服审核。
-
-工单处于「核实中」时，客服可在详情里添加「内部核实记录」，填写核实对象、结果和待跟进事项。记录供客服回看和起草参考，买家只看到客服发布的公开回复。
-填写了待跟进事项的工单可在工单管理中通过「待跟进」筛选找到。实际完成后，在对应内部记录下点击「标记已跟进」，填写实际结果并保存。结果仅客服可见，也可供 AI 起草时参考。发布回复和结单由客服另行操作。
-
-## 签收争议演示场景
-
-买家打开自己的模拟订单，在时间线和小地图上查看包裹最近一次有记录的地点，直接就这笔订单向 AI 提问。调查会区分快递签收、驿站入库和本人取件。若记录显示“驿站代收”，助手可以继续查这张运单的入库记录；若缺少能说明去向的凭证，则向买家说明已确认的事实与待核实的问题。
-
-买家确认提交后，客服接手一张带有原话、证据和调查记录的工单。管理端可以查看当前生效的 AI 配置，并追踪每次工具调用。客服根据模拟驿站反馈发布进度，买家在原订单查看答复，确认问题解决后结单。
+- **主 Agent**（LangChain `create_agent`）：绑定 4 个只读工具——`list_my_orders`、`query_tracking`、`investigate_signature`、`search_logistics_faq`。买家身份取自服务端会话，工具只能查本人订单。
+- **签收调查子 Agent**（LangGraph `StateGraph`）：读最新签收扫描，按「驿站代收 / 本人签收 / 无签收记录」三路条件分支，各支路只查对应凭证（驿站入库与取件记录、签收凭证），最后汇总结论。子图只接收订单号，不接对话历史。
+- **作用边界**：主图递归上限 12 步；主 Agent 只负责回复与决策，工单创建、回复发布仍由买家确认与客服操作。
+- **流式输出**：只向页面推送主 Agent 的文本增量；工具调用轮不输出中间文字。
 
 ## 知识库混合检索
 
-使用 Docker Desktop 在本机启动 Milvus 和 Ollama。片段原文和生效版本保留在 SQLite，Ollama 的 BGE-M3 生成向量，Milvus 存储和检索向量。应用用倒数排名融合（RRF）合并全文与向量结果。服务端再次核对版本和可见范围，旧版本或下架文档的向量不参与检索。
+片段原文与生效版本保留在 SQLite，Milvus 存向量，Ollama 的 BGE-M3 生成向量。检索时全文与向量两路召回、按 RRF 融合，回表校验生效版本与可见范围；向量服务异常时自动退回全文检索。
+
+启动依赖（Docker Desktop）：
 
 ```powershell
 docker compose -f compose.knowledge.yml up -d --wait
@@ -140,30 +58,91 @@ $env:KNOWLEDGE_MILVUS_URL = 'http://127.0.0.1:19530'
 .\start.ps1 -Setup
 ```
 
-首次拉取模型需要联网。已有后端实例时，先停止该实例，再从设置了环境变量的 PowerShell 窗口启动。首次构建新版页面后，后续启动可省略 `-Setup`。客服端可以通过「知识库 → 检索测试」对比全文、向量和混合三种方式。工单草稿助手和买家公开 FAQ 默认使用混合检索。未设置 `KNOWLEDGE_MILVUS_URL` 时继续使用 SQLite 全文检索。启用后若向量服务故障，混合查询会退回全文检索，新版本发布会保留原生效版本并提示重试。
+已有生效文档在更换嵌入模型后需补建向量：`backend` 下执行 `python -m app.knowledge.indexing`。更多环境变量（Ollama 地址、模型、相似度下限、Milvus 前缀）见文末文档。
 
-已有 Windows 版 Ollama 时，也可用 `docker compose -f compose.knowledge.yml up -d --wait milvus` 仅启动 Milvus，然后用本机 Ollama 执行 `ollama pull bge-m3`。后端沿用默认的本机 Ollama 地址。
+## 快速开始
 
-首次启用混合检索或更换嵌入模型后，为已有的生效文档补建向量。在设置了同样环境变量的 PowerShell 中，从仓库根目录运行：
+环境：Windows、Python 3.13、Node.js 24、Docker Desktop（知识库可选）。在项目根目录：
+
+```powershell
+Set-Location -LiteralPath 'D:\Vibe-coding\E-commerce-multi-agent'
+.\start.ps1
+```
+
+首次运行会创建虚拟环境、安装依赖并构建前端，需要联网。日常启动由 FastAPI 在 `http://127.0.0.1:8765` 同源提供页面与 API。改过前端代码后用 `.\start.ps1 -Setup` 重新构建。
+
+| 角色 | 账号 | 密码 | 说明 |
+| --- | --- | --- | --- |
+| 买家 | `buyer01` | `ParcelDemo123` | 5 笔演示订单 PE-1001 – PE-1005 |
+| 买家 | `buyer02` | `ParcelDemo123` | 仅 1 笔订单，用于验证数据隔离 |
+| 客服 | `support01` | `ParcelDemo123` | 进入工单工作台 |
+
+买家入口 `http://127.0.0.1:8765/login`，客服入口 `http://127.0.0.1:8765/manage/login`。
+
+**外部凭证**（均在本机文件，已被 Git 忽略）：
+
+- `backend/.env.deepseek`：一行 DeepSeek API Key，模型 `deepseek-flash`。
+- `backend/.env.amap`：`AMAP_WEB_KEY` 与 `AMAP_SECURITY_CODE` 的 JSON；网页只拿 Web Key，安全密钥由 FastAPI 同源代理附加。未配置时页面保留物流时间线，不显示在线地图。
+
+**演示数据脚本**（在项目根目录另开终端）：
+
+```powershell
+.\logistics.ps1 reset                            # 重置 PE-1001 物流轨迹
+.\logistics.ps1 advance                          # 推进一条扫描（如推进到「驿站代收」）
+.\logistics.ps1 advance -Order PE-1002           # 指定订单
+.\station-feedback.ps1 -Ticket 2 -Result found   # 模拟驿站核实反馈
+```
+
+**测试**：
 
 ```powershell
 Push-Location backend
-try { & .\.venv\Scripts\python.exe -m app.knowledge.indexing } finally { Pop-Location }
+try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 ```
 
-如需修改连接，可设置 `KNOWLEDGE_OLLAMA_URL`（默认 `http://127.0.0.1:11434`）、`KNOWLEDGE_EMBED_MODEL`（默认 `bge-m3`）、`KNOWLEDGE_EMBED_DIMENSION`（默认 `1024`）和 `KNOWLEDGE_MILVUS_TOKEN`（有鉴权时设置）。向量相似度下限由 `KNOWLEDGE_VECTOR_MIN_SIMILARITY` 控制，默认 `0.5`，可依据检索测试调整。如果多个 SQLite 数据库共用一个 Milvus 实例，应给每个库设置不同的 `KNOWLEDGE_MILVUS_COLLECTION` 前缀。文档发布或下架后 SQLite 会立即切换检索范围，Milvus 中的历史向量仍会保留。
+共 71 项后端测试，使用独立临时数据库；数据文件在 `backend/data/parcel.db`，普通重启会补齐缺少的样例并保留已有记录。
 
-## 开发计划
+**管理员**（维护知识库、Prompt、查看全局 AI 调查）：
 
-| 阶段 | 可验收的结果 |
-|---|---|
-| 买家登录与订单 | 两个演示买家各自登录，只能查看自己的订单和详情。 |
-| 物流可视化与查件 | 脚本推进物流后，时间线、小地图和 AI 回复反映同一条最新记录。 |
-| 签收争议调查 | 同一句“没收到”可触发不同的补查路径，并能追溯每次工具调用。 |
-| 人工核实 | 客服跟进异常，买家查看公开回复，确认解决后结单。 |
+```powershell
+Push-Location backend
+try { & .\.venv\Scripts\python.exe -m app.auth.bootstrap_admin your-admin '管理员姓名' } finally { Pop-Location }
+```
 
-## 技术方案与项目进度
+## 演示路径
 
-前端采用 Vue 3，后端采用 Python、FastAPI 和 SQLite。计划使用 LangChain 与 LangGraph 编排主 Agent 和物流调查子 Agent，由后端调用 DeepSeek Flash。订单、运输事件和驿站反馈均使用模拟数据。
+| 场景 | 怎么演 |
+| --- | --- |
+| AI 查物流 | `buyer01` 打开 PE-1001 →「问问这笔订单」→ 发送「这单现在运到哪里了？」；答复附「本次查询 · 查询物流」与「本轮执行记录」。用 `logistics.ps1 advance` 推进后再问一次，答复随最新扫描变化。 |
+| 签收争议 | PE-1002 有驿站待取件回执，发「显示签收了，但我没收到」→ 答复说明可前往领取；PE-1001 推到「驿站代收」后发同一句 → 答复指出缺少入库记录，需人工核实。 |
+| 人工核实工单 | 从 AI 回复点「提交人工核实」→ 提交工单；`support01` 领取并在工单右侧用「AI 签收调查」查看证据与工具调用 →「用本次调查起草」→ 审核后发布；买家确认解决后结单。 |
+| 草稿保护 | 先核对证据并生成草稿，再用 `logistics.ps1 advance` 推进物流后发布——旧草稿不会发给买家，需「重新核对当前依据」再发布。 |
 
-订单查询、物流展示、AI 查件、签收争议调查和人工核实已接入。页面范围、权限、后端分层和分阶段验收标准见[第一版设计与开发规范](docs/第一版设计与开发规范.md)。
+## 目录
+
+```
+backend/app/
+  assistant/    主 Agent、签收调查子图、回复草稿、运行追踪
+  auth/         会话与角色
+  knowledge/    知识库、分块、向量检索、混合排序
+  logistics/    物流事件、签收凭证
+  orders/       订单与包裹
+  tickets/      工单、证据版本、队列
+  prompts/      Prompt 模板管理
+frontend/src/
+  views/buyer/    买家端页面
+  views/support/  客服端页面
+  api/            接口与高德封装
+docs/             设计与验收文档
+```
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [第一版设计与开发规范](docs/第一版设计与开发规范.md) | 页面范围、权限、后端分层、分阶段验收 |
+| [客服端阶段交接](docs/客服端阶段交接.md) | 客服端范围与交接说明 |
+| [需求追踪矩阵](docs/REQUIREMENTS_TRACEABILITY.md) | 需求与实现、验收的对应关系 |
+| [PHASE_1_ACCEPTANCE](docs/PHASE_1_ACCEPTANCE.md) | 第一阶段验收记录 |
+
+客服端部分图标、表格、按钮与弹窗沿用了 [TailAdmin Vue 免费版](https://github.com/TailAdmin/vue-tailwind-admin-dashboard/tree/a129ef53946f24eb69cd19bd1819bac869cc27de)，MIT 许可见 `frontend/public/licenses/tailadmin-vue.txt`。
