@@ -1,3 +1,6 @@
+# 用 LangGraph 编排签收争议调查：先读扫描，再按记录类型取证
+# ，必要时用模型整理摘要。
+
 import json
 from typing import TypedDict
 
@@ -23,10 +26,13 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
     """在独立签收调查子图中，按最新签收证据选择下一项查询。"""
     agent = "物流调查子 Agent"
 
+    # 有追踪对象时记录调查步骤，否则直接执行查询。
     def run_step(name, action, summarize):
         return trace.run(agent, name, action, summarize) if trace else action()
 
+    # 加载物流记录，提取最近扫描和最近的签收类事件，供分支判断使用。
     def read_scan(state):
+        # 通过传入的读取函数查询运单，把扫描记录转换成子图状态。
         def query():
             """读取运单和最近签收扫描，构建调查子图状态。"""
             with sessions() as db:
@@ -38,6 +44,7 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
                     "station_scan": any(event.status == "驿站代收" for event in tracking.events),
                     "scan": scan.model_dump() if scan else {}}
 
+        # 把签收事件整理成可展示的追踪摘要。
         def summarize(result):
             scan = result["scan"]
             return (f"事件 #{scan['sequence']}：{scan['status']} · {scan['location']}"
@@ -45,6 +52,7 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
 
         return run_step("read_signature", query, summarize)
 
+    # 没有签收记录就结束；其余按扫描来源分流到驿站记录或签收凭证。
     def route(state):
         """按扫描来源选择适用的凭证查询分支。"""
         scan = state["scan"]
@@ -54,10 +62,12 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
             return "station"
         return "proof"
 
+    # 查询当前扫描对应的凭证，并判断是否待取件、还缺哪些证据。
     def gather(state, station):
         scan = state["scan"]
         kinds = ("station_intake", "pickup") if station else ("delivery_proof",)
 
+        # 按订单号、扫描序号和凭证类型读取对应材料。
         def query():
             """读取当前运单的签收材料。"""
             with sessions() as db:
@@ -80,9 +90,11 @@ def investigate(sessions, number: str, read_tracking, trace=None, model=None, qu
             "待核实": None if evidence else ("驿站是否实际入库或已取件" if station else "实际签收凭证"),
         }}
 
+    # 给出暂无签收记录的结果，不进入取证或摘要节点。
     def no_signature(state):
         return {"outcome": {"订单号": state["number"], "商品": state["product"], "处理建议": "当前尚无签收记录"}}
 
+    # 有模型时整理工单调查摘要；未传模型时保留原始证据。
     def assess(state):
         if model is None:
             return {}

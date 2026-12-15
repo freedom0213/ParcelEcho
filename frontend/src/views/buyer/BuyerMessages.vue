@@ -43,24 +43,21 @@ onMounted(() => { void load() })
 </script>
 
 <template>
-  <BuyerWorkspace title="消息中心" description="查看物流动态、工单通知和系统消息。" width="compact">
+  <BuyerWorkspace title="消息中心" description="查看物流动态、工单通知和系统消息。" width="compact" eyebrow="站内通知">
+    <template #actions><button class="buyer-button" type="button" :disabled="!unread || marking" @click="markAllRead"><BuyerIcon name="check" /> {{ marking ? '正在标记…' : '全部标为已读' }}</button></template>
     <div class="inbox">
-      <nav class="categories" aria-label="消息分类">
-        <h2>消息分类</h2>
+      <nav class="buyer-tabs categories" aria-label="消息分类">
         <button v-for="item in categories" :key="item.id" type="button" :aria-pressed="category === item.id" @click="category = item.id">
           <BuyerIcon :name="item.icon" /> <span>{{ item.label }}</span>
           <span v-if="unreadCounts[item.id]" class="category-count">{{ unreadCounts[item.id] }}</span>
         </button>
       </nav>
-      <section class="notification-panel" aria-labelledby="messages-heading">
+      <section class="notification-panel buyer-notice-feed" aria-labelledby="messages-heading">
         <p v-if="feedback" class="sr-only" role="status">{{ feedback }}</p>
         <header class="list-head">
-          <div class="list-title"><h2 id="messages-heading">{{ current.label }}</h2><small v-if="loaded">{{ visible.length }} 条</small></div>
+          <div class="list-title"><h2 id="messages-heading">{{ current.label }}</h2><small v-if="loaded">{{ visible.length }} 条 · {{ unread }} 条未读</small></div>
           <div class="list-actions">
             <button v-if="error" type="button" class="retry" @click="load()">重新加载</button>
-            <button class="mark-button" type="button" :disabled="!unread || marking" @click="markAllRead">
-              <BuyerIcon name="check" /> {{ marking ? '正在标记…' : '全部标为已读' }}
-            </button>
           </div>
         </header>
         <p v-if="markError" class="alert" role="alert">{{ markError }}</p>
@@ -95,54 +92,3 @@ onMounted(() => { void load() })
     </div>
   </BuyerWorkspace>
 </template>
-
-<style scoped>
-h2,h3,p,ul { margin:0; }
-.mark-button { display:inline-flex; align-items:center; gap:6px; min-height:38px; border:1px solid #dbe3f3; background:#fff; color:#2443c0; font:inherit; font-size:13px; font-weight:650; cursor:pointer; }
-.mark-button:disabled { color:#54627a; background:#f4f6fa; cursor:default; }
-.mark-button:hover:not(:disabled) { border-color:#adbef0; background:#f7f9ff; }
-svg { width:16px; height:16px; flex:none; }
-.inbox { display:grid; grid-template-columns:190px minmax(0,1fr); gap:14px; align-items:start; }
-.categories,.notification-panel { background:#fff; border:1px solid #dfe6f2; border-radius:14px; min-width:0; }
-.categories { display:grid; gap:4px; padding:12px; }
-.categories h2 { padding:3px 7px 6px; font-size:13px; color:#52617d; }
-.categories button { display:flex; align-items:center; gap:8px; min-height:38px; padding:6px 8px; border:1px solid transparent; color:#364563; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
-.categories button:hover { background:#f6f9ff; }
-.categories button[aria-pressed=true] { color:#2443c0; background:#eef3ff; border-color:#e2eafe; font-weight:650; }
-@container(max-width:620px) {
-  .inbox { grid-template-columns:minmax(0,1fr); }
-  .categories { display:flex; overflow:auto; }
-  .categories h2 { display:none; }
-  .categories button { flex:none; }
-}
-.category-count { margin-inline-start:auto; color:#2745ad; background:#e8eeff; padding:1px 6px; border-radius:6px; font-size:11px; }
-.list-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:16px 18px; border-bottom:1px solid #ecf0f6; }
-.list-head h2 { font-size:16px; }
-.list-title,.list-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.list-title small { color:#52617d; }
-.retry { padding:4px 0; border:0; background:none; color:#2443c0; font:inherit; font-size:13px; cursor:pointer; }
-.retry:hover { text-decoration:underline; }
-.date-group h3 { padding:9px 18px 6px; color:#52617d; background:#f8faff; font-size:12px; font-weight:650; }
-.date-group ul { list-style:none; padding:0; }
-.notification { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:11px; padding:11px 18px; min-height:64px; color:#263653; text-decoration:none; border-bottom:1px solid #ecf0f6; }
-.date-group:last-child li:last-child .notification { border-bottom:0; border-radius:0 0 14px 14px; }
-.notification.unread { background:#f2f6ff; }
-.notification:hover { background:#eaf1ff; }
-.message-icon,.empty-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:9px; background:#eef2f8; color:#52617d; }
-.message-icon[data-tone=blue] { background:#e9efff; color:#284bdd; }
-.message-icon[data-tone=green] { background:#e7f6ed; color:#147653; }
-.message-icon[data-tone=amber] { background:#fff0e3; color:#96511f; }
-.notification-title,.notification-meta { display:flex; align-items:center; gap:8px; }
-.notification-title { flex-wrap:wrap; font-size:14px; overflow-wrap:anywhere; }
-.unread-label { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:#2443c0; }
-.unread-label::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
-.summary,.notification-meta { font-size:12px; color:#52617d; }
-.summary { display:block; margin-top:3px; overflow-wrap:anywhere; }
-.notification-meta { white-space:nowrap; }
-.empty { display:grid; justify-items:center; gap:10px; padding:42px 14px; color:#52617d; font-size:14px; }
-.alert { padding:8px 14px; color:#902638; background:#fff1f3; font-size:13px; }
-@media(max-width:460px) {
-  .notification,.list-head { padding-inline:11px; }
-  .notification-meta svg { display:none; }
-}
-</style>

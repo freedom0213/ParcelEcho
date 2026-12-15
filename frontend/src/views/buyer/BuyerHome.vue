@@ -99,7 +99,7 @@ onMounted(() => { scrollToSection(); void load() })
     <section id="parcel-overview" class="home-overview" aria-labelledby="overview-title" :aria-busy="loading">
       <header class="buyer-section-head"><div><p class="buyer-eyebrow">位置与路线</p><h2 id="overview-title">包裹在哪里</h2></div><RouterLink class="buyer-text-link" to="/buyer/tracking">全部包裹 <BuyerIcon name="arrow" /></RouterLink></header>
       <div class="home-map-grid">
-        <ParcelOverviewMap ref="overviewMap" :points="points" :selected="selected" @select="selectParcel" />
+        <ParcelOverviewMap ref="overviewMap" :points="points" :selected="selected" @select="selected = $event" />
         <section class="home-parcel-focus" aria-label="当前包裹">
           <p class="buyer-eyebrow">当前关注</p>
           <p v-if="loading" role="status">正在读取运单…</p>

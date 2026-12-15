@@ -1,3 +1,5 @@
+# 定义 AI 调查、人工核实材料、追踪上下文和买家会话的数据库表模型。
+
 from sqlalchemy import JSON, ForeignKey, ForeignKeyConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -55,6 +57,7 @@ class SupportInvestigationResult(Base):
     assessment: Mapped[dict] = mapped_column(JSON)
 
 
+# 保存买家会话的所有者、关联订单、标题、版本和软删除时间。
 class BuyerConversation(Base):
     __tablename__ = "buyer_conversations"
 
@@ -67,6 +70,7 @@ class BuyerConversation(Base):
     deleted_at: Mapped[str | None]
 
 
+# 保存会话某个版本的一轮提问及完整回复。
 class BuyerExchange(Base):
     __tablename__ = "buyer_conversation_exchanges"
 

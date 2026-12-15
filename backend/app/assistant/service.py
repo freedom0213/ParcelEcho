@@ -1,3 +1,5 @@
+# 买家 AI 客服主流程：配置模型与工具，运行 Agent，收集查件证据并组装回复。
+
 import json
 import logging
 import os
@@ -50,6 +52,7 @@ SYSTEM_PROMPT = """你是件有回音的买家物流助手，用中文直答。
 若用户明确要看运输过程，仍可提供相应记录。"""
 
 
+# 将主 Agent 的可见文本增量发给前端，过滤工具调用轮的临时文本。
 def stream_agent(graph, messages: list[dict], emit: Callable[[dict], None]) -> dict:
     """Forward only main-agent text chunks; discard text from a tool-calling turn."""
     state: dict = {}
@@ -122,6 +125,7 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
     @tool
     def list_my_orders() -> list[dict]:
         """列出当前买家的订单号和商品，用于确认用户要查询哪笔订单。"""
+        # 读取当前买家可见订单，同时填充本轮订单摘要。
         def query():
             with sessions() as db:
                 orders = [LookupOrder(number=row.number, product=row.product) for row in list_orders(db, user)]
@@ -131,6 +135,7 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
 
         return trace.run("主 Agent", "list_my_orders", query, lambda rows: f"返回 {len(rows)} 笔可见订单")
 
+    # 解析显式或默认订单号，读取物流详情并收集本轮查询证据。
     def read_tracking(order_number: str) -> dict:
         target = order_number.strip().upper() or number
         if not target:
@@ -168,6 +173,7 @@ def answer_question(sessions: sessionmaker, user: Account, data: ChatRequest,
         """调查已签收却未收到等争议。按签收方式补查驿站记录或签收凭证。"""
         target = order_number.strip().upper() or number
 
+        # 执行签收调查子图，收集可展示的凭证与待人工核实的事项。
         def run_investigation():
             if not target:
                 return {"提示": "请先确认要查询的订单号"}

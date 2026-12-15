@@ -1,3 +1,5 @@
+# 定义 AI 客服接口的 Pydantic 数据结构，包括会话、证据卡片、工单草稿和回复。
+
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -23,17 +25,20 @@ class ChatRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=8)
 
 
+# 描述买家前端可见的一条进度事件及其状态。
 class PublicActivity(BaseModel):
     id: int
     label: str
     status: Literal["running", "done", "failed"]
 
 
+# 提供工具返回或前端卡片使用的订单号和商品名。
 class LookupOrder(BaseModel):
     number: str
     product: str
 
 
+# 表示一条物流扫描的发生时间、地点、状态和说明。
 class LookupScan(BaseModel):
     occurred_at: str
     location: str
@@ -41,12 +46,14 @@ class LookupScan(BaseModel):
     description: str = ""
 
 
+# 在订单摘要基础上增加运单号、包裹状态和扫描记录。
 class LookupParcel(LookupOrder):
     tracking_number: str
     status: str
     scans: list[LookupScan]
 
 
+# 汇总签收扫描、所查凭证和仍待核实的事项。
 class LookupSignature(BaseModel):
     order_number: str
     scan: LookupScan
@@ -58,11 +65,13 @@ class LookupSignature(BaseModel):
     door_proof: bool | None = None
 
 
+# 区分会话默认关联订单和本轮实际查询过的订单。
 class QueryContext(BaseModel):
     default_order: LookupOrder | None = None
     queried_orders: list[LookupOrder] = Field(default_factory=list)
 
 
+# 提供提交人工核实前展示的订单、运单和问题摘要。
 class HandoffPreview(BaseModel):
     order: LookupOrder
     tracking_number: str
@@ -86,14 +95,17 @@ class ChatReply(BaseModel):
     handoff_preview: HandoffPreview | None = None
 
 
+# 描述创建会话时可选的订单绑定。
 class ConversationStart(BaseModel):
     order_number: str | None = Field(default=None, max_length=128)
 
 
+# 描述会话可更新的标题与订单绑定。
 class ConversationUpdate(ConversationStart):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
 
 
+# 提供会话列表使用的标题、订单号、版本与更新时间。
 class ConversationSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -103,17 +115,20 @@ class ConversationSummary(BaseModel):
     updated_at: str
 
 
+# 封装历史会话中的一轮提问和回复。
 class ConversationExchange(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     question: str
     reply: ChatReply
 
 
+# 在会话摘要上附上问答历史和已关联的工单编号。
 class ConversationDetail(ConversationSummary):
     exchanges: list[ConversationExchange]
     ticket_ids: dict[str, int]
 
 
+# 接收新消息和前端持有的版本号，用于检测并发更新。
 class ConversationMessage(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     revision: int = Field(ge=0)

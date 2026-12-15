@@ -99,10 +99,10 @@ onMounted(load)
 </script>
 
 <template>
-  <BuyerWorkspace :title="ticket?.title || '工单详情'" description="查看工单处理记录、客服回复和关联订单。">
+  <BuyerWorkspace :title="ticket?.title || '工单详情'" description="查看工单处理记录、客服回复和关联订单。" eyebrow="售后服务">
+    <template #before><RouterLink class="buyer-back buyer-text-link" :to="listLink">‹ 返回服务工单</RouterLink></template>
     <template #actions>
-      <RouterLink class="button back" :to="listLink">返回工单列表</RouterLink>
-      <button class="button" type="button" :disabled="loading || saving" @click="load">{{ loading ? '加载中…' : '刷新进度' }}</button>
+      <button class="buyer-button" type="button" :disabled="loading || saving" @click="load">{{ loading ? '加载中…' : '刷新进度' }}</button>
     </template>
     <section class="ticket-detail">
     <p v-if="ticket" class="heading-meta">工单 #{{ ticket.id }} <span v-if="ticket.created_at">· 提交于 {{ ticketTime(ticket.created_at) }}</span><BuyerTicketBadge :status="ticket.status" /></p>
@@ -196,60 +196,60 @@ onMounted(load)
 </template>
 
 <style scoped>
-.ticket-detail { display:grid; gap:12px; color:#162039; }
-.link { color:#2443c0; font-weight:650; text-decoration:none; }
+.ticket-detail { display:grid; gap:12px; color:var(--ink); }
+.link { color:var(--blue); font-weight:650; text-decoration:none; }
 .link:hover { text-decoration:underline; }
 .heading-meta,.record-heading,.actions,.product { display:flex; gap:9px; align-items:center; flex-wrap:wrap; }
 h2,p,dl { margin:0; }
 h2 { font-size:16px; }
-.heading-meta,.muted,time,dt { color:#52617d; font-size:13px; }
+.heading-meta,.muted,time,dt { color:var(--subtle); font-size:13px; }
 .heading-meta { margin-top:5px; }
-.columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(270px,.43fr); gap:16px; align-items:start; }
-.ticket-panel { background:#fff; min-width:0; border:1px solid #dfe6f2; border-radius:14px; padding:18px; }
+.columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(270px,.43fr); gap:29px; align-items:start;border-top:1px solid var(--strong-edge);padding-top:16px; }
+.ticket-panel { background:var(--surface); min-width:0; border:0;padding:0; }
 .ticket-sidebar { display:grid; gap:8px; min-width:0; align-self:start; }
-.ticket-sidebar .ticket-panel { padding:14px; }
+.ticket-sidebar { border-left:1px solid var(--edge);padding-left:20px; } .ticket-sidebar .ticket-panel { padding:8px 0; }
 .records { list-style:none; margin:16px 0 0; padding:0; }
 .records li { position:relative; padding:0 0 17px 35px; }
-.records li:not(:last-child)::before { position:absolute; inset:13px auto -13px 12px; content:''; width:1px; background:#dfe7f4; }
-.timeline-icon { position:absolute; top:0; left:0; display:grid; place-items:center; width:25px; height:25px; border:1px solid #dfe6f2; border-radius:50%; color:#596986; background:#f4f7fb; }
+.records li:not(:last-child)::before { position:absolute; inset:13px auto -13px 12px; content:''; width:1px; background:var(--edge); }
+.timeline-icon { position:absolute; top:0; left:0; display:grid; place-items:center; width:25px; height:25px; border:1px solid var(--edge); border-radius:50%; color:var(--subtle); background:var(--soft); }
 .timeline-icon svg { width:14px; height:14px; }
-.timeline-icon.from-buyer { color:#4b5b77; background:#fff; }
-.timeline-icon.from-staff { color:#2948bf; background:#eaf0ff; border-color:#dce6fd; }
+.timeline-icon.from-buyer { color:var(--subtle); background:var(--surface); }
+.timeline-icon.from-staff { color:var(--purple); background:var(--field); border-color:var(--edge); }
 .records li:last-child { padding-bottom:0; }
-.system { padding:3px 0; color:#455775; font-size:13px; }
+.system { padding:3px 0; color:var(--subtle); font-size:13px; }
 .system p,.note p { margin-top:5px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; }
-.note { background:#fafbfd; border:1px solid #e2e9f3; border-radius:9px; padding:11px 13px; font-size:14px; }
-.note.staff { background:#f0f5ff; border-color:#dce7fb; }
+ .note { background:none; border-bottom:1px solid var(--edge); padding:3px 0 12px; font-size:14px; }
+.note.staff strong {color:var(--purple);}
 time { font-size:12px; }
 .records-empty { margin-top:8px; }
-.reply-area { margin-top:18px; padding:12px; background:#f7f9fd; border:1px solid #e3eaf5; border-radius:9px; font-size:14px; }
+.reply-area { margin-top:18px; padding:12px; background:var(--soft); border:1px solid var(--edge); border-radius:9px; font-size:14px; }
 .reply-area label { font-weight:650; }
 .waiting-reply { display:flex; align-items:flex-start; gap:10px; }
-.waiting-icon { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:8px; background:#eaf0ff; color:#2748bf; }
+.waiting-icon { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:8px; background:var(--field); color:var(--blue); }
 .waiting-icon svg { width:17px; height:17px; }
-.waiting-reply p { margin-top:4px; color:#52617d; font-size:13px; line-height:1.55; }
-textarea { display:block; width:100%; margin-top:6px; padding:8px 10px; border:1px solid #d8e3f2; border-radius:7px; font:inherit; resize:vertical; }
+.waiting-reply p { margin-top:4px; color:var(--subtle); font-size:13px; line-height:1.55; }
+textarea { display:block; width:100%; margin-top:6px; padding:8px 10px; border:1px solid var(--strong-edge); border-radius:7px; font:inherit; resize:vertical; }
 .actions { justify-content:flex-end; margin-top:9px; }
-.button { min-height:38px; padding:7px 12px; border:1px solid #dbe3f3; background:#fff; color:#2443c0; border-radius:8px; cursor:pointer; font:inherit; font-size:13px; }
+.button { min-height:38px; padding:7px 12px; border:1px solid var(--edge); background:var(--surface); color:var(--blue); border-radius:8px; cursor:pointer; font:inherit; font-size:13px; }
 .back { display:inline-flex; align-items:center; text-decoration:none; }
 .button:disabled { opacity:.58; cursor:default; }
-.primary { color:#fff; background:#2748d6; border-color:#2748d6; }
-.error { color:#9b2639; padding:8px; border-radius:7px; background:#fff0f3; margin-bottom:5px; }
+.primary { color:var(--paper); background:var(--ink); border-color:var(--ink); }
+.error { color:var(--orange); padding:8px; border-radius:7px; background:var(--field); margin-bottom:5px; }
 .product { margin-top:12px; flex-wrap:nowrap; overflow-wrap:anywhere; }
 .product strong { display:block; font-size:14px; }
-.product-icon { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:9px; background:#edf2ff; color:#2748bf; }
+.product-icon { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:9px; background:var(--soft); color:var(--blue); }
 .product svg { width:19px; }
-.shipment-status { display:inline-block; margin-top:4px; padding:1px 6px; border-radius:5px; color:#4b5d77; background:#edf1f7; font-size:11px; font-weight:650; }
-.shipment-status[data-tone="blue"] { color:#284bdd; background:#edf2ff; }
-.shipment-status[data-tone="violet"] { color:#664ca3; background:#f0eaff; }
-.shipment-status[data-tone="green"] { color:#147653; background:#e7f6ed; }
-.shipment-status[data-tone="orange"] { color:#96511f; background:#fff1e3; }
+.shipment-status { display:inline-block; margin-top:4px; padding:1px 6px; border-radius:5px; color:var(--subtle); background:var(--edge); font-size:11px; font-weight:650; }
+.shipment-status[data-tone="blue"] { color:var(--blue); background:var(--soft); }
+.shipment-status[data-tone="violet"] { color:var(--purple); background:var(--soft); }
+.shipment-status[data-tone="green"] { color:var(--green); background:var(--soft); }
+.shipment-status[data-tone="orange"] { color:var(--orange); background:var(--soft); }
 dl { display:grid; grid-template-columns:minmax(0,1fr); gap:0; margin-top:9px; }
 dl div { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:12px; align-items:baseline; padding:6px 0; }
-dl div + div { border-top:1px solid #edf1f7; }
+dl div + div { border-top:1px solid var(--edge); }
 dd { margin:0; text-align:right; font-size:13px; overflow-wrap:anywhere; }
 dd time { color:inherit; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .ticket-sidebar .link { display:inline-block; margin-top:8px; font-size:13px; }
-.guidance p { color:#40547c; font-size:13px; margin-top:6px; }
-@container(max-width:690px) { .columns { grid-template-columns:1fr; } }
+.guidance p { color:var(--subtle); font-size:13px; margin-top:6px; }
+@container(max-width:690px) { .columns { grid-template-columns:1fr; }.ticket-sidebar{border-left:0;padding-left:0;border-top:1px solid var(--edge);} }
 </style>

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import BuyerIcon from './BuyerIcon.vue'
 const props = defineProps<{ product: string }>()
-const art = computed(() => /咖啡|壶|杯/.test(props.product) ? 'cup' : /包|收纳/.test(props.product) ? 'bag' : /耳机|数码/.test(props.product) ? 'audio' : /书|笔记/.test(props.product) ? 'book' : 'parcel')
+const art = computed(() => /咖啡|壶|杯/.test(props.product) ? 'cup' : /包|收纳/.test(props.product) ? 'bag' : /耳机|数码/.test(props.product) ? 'audio' : /书|笔记|手帐|手账/.test(props.product) ? 'book' : 'parcel')
 </script>
 <template>
   <span class="buyer-product-art" :data-art="art" aria-hidden="true">

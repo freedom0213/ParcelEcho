@@ -1,5 +1,5 @@
 /* Buyer-only visual tokens. The support workspace keeps its own theme. */
-.buyer-ui{--paper:#fff;--surface:#fff;--soft:#f6f7f9;--field:#eff1f4;--edge:#e5e8ed;--strong-edge:#d8dde6;--ink:#15171d;--subtle:#555f70;--blue:#3b50cc;--green:#147045;--purple:#6a49ac;--orange:#aa421f;--line:var(--edge);--green-base:#147045;--muted:var(--subtle);--green:var(--green-base);background:var(--paper);color:var(--ink);min-width:0;font:14px/1.5 "Inter","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+.buyer-ui{--paper:#fff;--surface:#fff;--soft:#f6f7f9;--field:#eff1f4;--edge:#e5e8ed;--strong-edge:#d8dde6;--ink:#15171d;--subtle:#555f70;--blue:#3b50cc;--purple:#6a49ac;--orange:#aa421f;--line:var(--edge);--green-base:#147045;--muted:var(--subtle);--green:var(--green-base);background:var(--paper);color:var(--ink);min-width:0;font:14px/1.5 "Inter","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
 .buyer-ui[data-buyer-theme=dark],.create-ticket[data-buyer-theme=dark]{--paper:#080808;--surface:#151515;--soft:#141414;--field:#202020;--edge:#2b2b2b;--strong-edge:#3c3c3c;--ink:#f4f4f4;--subtle:#b8b8b8;--blue:#a6b2fa;--green-base:#7bdba9;--purple:#cbb9ff;--orange:#ffab83;color-scheme:dark}
 body:has(.buyer-ui){background:#fff}
 body:has(.buyer-ui[data-buyer-theme=dark]){background:#080808;color-scheme:dark}

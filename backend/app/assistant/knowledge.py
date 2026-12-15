@@ -1,3 +1,5 @@
+# 把知识库检索接到 AI 客服，记录检索状态和来源，并整理供模型使用的片段。
+
 import logging
 from time import perf_counter
 
@@ -12,6 +14,7 @@ from .trace import RunTrace
 logger = logging.getLogger(__name__)
 
 
+# 按买家或客服的资料范围检索最多三个片段，并记录耗时、状态和来源。
 def lookup_knowledge(sessions: sessionmaker, trace: RunTrace, query: str, *,
                      audience: Audience, agent: str, tool: str) -> list[RetrievedChunk]:
     started = perf_counter()
@@ -37,5 +40,6 @@ def lookup_knowledge(sessions: sessionmaker, trace: RunTrace, query: str, *,
     return chunks
 
 
+# 将命中片段转换为包含正文和来源的模型输入。
 def knowledge_payload(chunks: list[RetrievedChunk]) -> list[dict]:
     return [{"来源": chunk.source.model_dump(), "内容": chunk.body} for chunk in chunks]

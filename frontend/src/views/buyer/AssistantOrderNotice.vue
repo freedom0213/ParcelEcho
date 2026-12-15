@@ -21,9 +21,9 @@ const mismatch = computed(() => orderMismatch(props.reply))
 </template>
 
 <style scoped>
-.order-notice { display:flex; align-items:flex-start; gap:8px; margin:10px 0 6px; padding:9px 11px; border:1px solid #f3dcbc; border-radius:10px; background:#fff7e9; color:#79400d; font-size:12px; overflow-wrap:anywhere; }
+.order-notice { display:flex; align-items:flex-start; gap:8px; margin:10px 0 6px; padding:9px 11px; border:1px solid var(--edge); border-radius:10px; background:var(--soft); color:var(--subtle); font-size:12px; overflow-wrap:anywhere; }
 .order-notice svg { width:17px; flex:none; margin-top:2px; }
 .order-notice p { margin:3px 0; }
 .order-notice b { margin-right:4px; }
-.order-notice small { color:#784b25; }
+.order-notice small { color:var(--orange); }
 </style>

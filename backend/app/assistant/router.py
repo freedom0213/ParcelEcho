@@ -1,3 +1,5 @@
+# 定义买家 AI 会话、物流咨询、客服工单辅助和运行记录的 HTTP 接口。
+
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
@@ -18,32 +20,38 @@ from .ticket_evidence import review_ticket_evidence
 router = APIRouter(prefix="/api", tags=["回音助手"])
 
 
+# 返回登录买家的会话列表。
 @router.get("/assistant/conversations", response_model=list[ConversationSummary])
 def buyer_conversations(user: CurrentAccount, db: Database):
     return conversations.list_conversations(db, user)
 
 
+# 创建一个买家会话，可在创建时绑定订单。
 @router.post("/assistant/conversations", response_model=ConversationSummary, status_code=201)
 def start_conversation(data: ConversationStart, user: CurrentAccount, db: Database):
     return conversations.start_conversation(db, user, data.order_number)
 
 
+# 返回指定会话及其历史问答。
 @router.get("/assistant/conversations/{conversation_id}", response_model=ConversationDetail)
 def conversation_detail(conversation_id: int, user: CurrentAccount, db: Database):
     return conversations.conversation_detail(db, user, conversation_id)
 
 
+# 修改会话标题或关联订单。
 @router.patch("/assistant/conversations/{conversation_id}", response_model=ConversationSummary)
 def update_conversation(conversation_id: int, data: ConversationUpdate, user: CurrentAccount, db: Database):
     return conversations.update_conversation(db, user, conversation_id, data)
 
 
+# 软删除指定买家会话，成功后返回 204。
 @router.delete("/assistant/conversations/{conversation_id}", status_code=204)
 def delete_conversation(conversation_id: int, user: CurrentAccount, db: Database):
     conversations.delete_conversation(db, user, conversation_id)
     return Response(status_code=204)
 
 
+# 接收买家会话消息，将生成过程作为 SSE 响应流返回。
 @router.post("/assistant/conversations/{conversation_id}/stream")
 def conversation_stream(conversation_id: int, data: ConversationMessage, request: Request, user: CurrentAccount):
     events = conversations.stream_message(request.app.state.sessions, user, conversation_id, data)

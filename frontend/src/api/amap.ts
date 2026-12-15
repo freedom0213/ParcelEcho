@@ -10,6 +10,7 @@ export interface MapInstance {
   setBounds(bounds: Bounds, immediate?: boolean, padding?: number[]): void
   lngLatToContainer(position: Coordinate): { getX(): number; getY(): number }
   getZoom(): number
+  setZoom(zoom: number): void
   on(event: 'complete' | 'mapmove' | 'moveend' | 'zoomchange' | 'zoomend' | 'click', callback: () => void): void
   destroy(): void
 }

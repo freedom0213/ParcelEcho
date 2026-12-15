@@ -22,6 +22,7 @@ export const router = createRouter({
     { path: '/buyer/orders/:number', component: OrderDetail, props: true },
     { path: '/buyer/tracking', component: () => import('./views/buyer/BuyerTracking.vue') },
     { path: '/buyer/tickets', component: () => import('./views/buyer/BuyerTickets.vue') },
+    { path: '/buyer/tickets/new', component: () => import('./views/buyer/BuyerTicketCreate.vue') },
     { path: '/buyer/tickets/:ticketId(\\d+)', component: () => import('./views/buyer/BuyerTicketDetail.vue'), props: true },
     { path: '/buyer/assistant', component: () => import('./views/buyer/Assistant.vue') },
     { path: '/buyer/messages', component: () => import('./views/buyer/BuyerMessages.vue') },

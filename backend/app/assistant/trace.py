@@ -1,3 +1,5 @@
+# 记录助手运行中的工具、耗时和证据摘要，并发布适合给买家查看的处理进度。
+
 from collections.abc import Callable
 from datetime import datetime, timezone
 from threading import Lock
@@ -27,6 +29,7 @@ BUYER_ACTIVITY = {
 class RunTrace:
     """记录工具耗时与证据摘要，不保存密钥或买家聊天正文。"""
 
+    # 初始化本轮追踪编号、计时、提示词版本、证据收集容器及可选的事件出口。
     def __init__(self, order_number: str | None, *, prompt_key: str, prompt_version: int,
                  ticket_id: int | None = None, emit=None):
         self.number = uuid4().hex
@@ -44,6 +47,7 @@ class RunTrace:
         self.emit = emit
         self.public_activity: dict[int, PublicActivity] = {}
 
+    # 把白名单内的步骤名称转换成买家可读的进度，并按需推送给前端。
     def publish(self, index: int, name: str, status):
         if name not in BUYER_ACTIVITY:
             return
@@ -74,6 +78,7 @@ class RunTrace:
             step["elapsed_ms"] = round((perf_counter() - start) * 1000)
             self.publish(index, name, "done" if step.get("status") == "成功" else "failed")
 
+    # 合并不同检索的耗时、来源和状态，并记录一条知识库追踪事件。
     def record_knowledge(self, agent: str, tool: str, elapsed_ms: int,
                          status: str, sources: list[KnowledgeSource]) -> None:
         with self.lock:

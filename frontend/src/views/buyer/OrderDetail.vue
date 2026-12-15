@@ -1,15 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, ApiError, money, type TrackingView } from '../../api/client'
+import { api, ApiError, money, type TrackingView, type ParcelChoice } from '../../api/client'
 import ShipmentMap from '../../components/ShipmentMap.vue'
 import TrackingTimeline from '../../components/TrackingTimeline.vue'
 import OrderTicketProgress from '../../components/OrderTicketProgress.vue'
 import BuyerWorkspace from './BuyerWorkspace.vue'
+import BuyerProduct from './BuyerProduct.vue'
+import BuyerIcon from './BuyerIcon.vue'
+import { shipmentTone } from './shipmentStatus'
 
 const props = defineProps<{ number: string }>()
 const snapshot = ref<TrackingView | null>(null)
 const order = computed(() => snapshot.value?.order)
 const error = ref('')
+const parcels = ref<ParcelChoice[]>([])
+const parcelError = ref('')
+async function loadParcels() {
+  parcelError.value = ''
+  try { parcels.value = await api<ParcelChoice[]>('/orders/' + encodeURIComponent(props.number) + '/parcels') }
+  catch { parcelError.value = '暂时无法读取关联包裹' }
+}
 let timer: number | undefined
 let active = true
 
@@ -33,51 +43,35 @@ async function refresh() {
     if (active && retry) timer = window.setTimeout(refresh, 2000)
   }
 }
-onMounted(refresh)
+onMounted(() => { void refresh(); void loadParcels() })
 onUnmounted(() => { active = false; window.clearTimeout(timer) })
 </script>
 
-<template>
-<BuyerWorkspace :title="order?.product || '订单详情'" description="查看商品、运单和配送记录。">
-  <template #actions>
-    <RouterLink class="detail-link" to="/buyer/orders">← 返回订单列表</RouterLink>
-    <RouterLink v-if="order" class="detail-link" :to="{ path: '/buyer/tracking', query: { order: order.number } }">查看物流追踪</RouterLink>
-  </template>
-  <div class="shipment">
-  <template v-if="snapshot && order">
-    <header class="shipment-head">
-      <small>模拟订单 · {{ order.number }}</small>
-      <span class="status">{{ order.status }}</span>
-    </header>
-    <div class="summary"><div><small>承运方</small><b>{{ order.carrier }}</b></div>
-      <div><small>运单号</small><b>{{ order.tracking_number }}</b></div>
-      <div><small>下单日期</small><b>{{ order.ordered_on }}</b></div>
-    </div>
-    <RouterLink class="ask-order" :to="{ path: '/buyer/assistant', query: { order: order.number } }">问问这笔订单 →</RouterLink>
-    <p v-if="error" role="alert" class="error">更新失败，当前展示上次记录。系统将自动重试。</p>
-    <div class="tracking-grid">
-      <TrackingTimeline :events="snapshot.events" />
-      <ShipmentMap :events="snapshot.events" />
-    </div>
-    <details class="panel"><summary>商品与订单详情</summary>
-      <dl><dt>订单编号</dt><dd>{{ order.number }}</dd><dt>商品规格</dt><dd>{{ order.specification }}</dd>
-        <dt>数量</dt><dd>{{ order.quantity }}</dd><dt>实付金额</dt><dd>{{ money(order.total_cents) }}</dd></dl>
-    </details>
-    <OrderTicketProgress :number="order.number" />
-  </template>
-  <div v-else-if="error" role="alert" class="panel"><h2>{{ error }}</h2><p>请返回列表查看当前账号的订单。</p></div>
-  <p v-else>正在读取订单和物流…</p>
-  </div>
-</BuyerWorkspace>
-</template>
 
-<style scoped>
-.shipment-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0 0 12px; }
-.detail-link { display:inline-flex; align-items:center; padding:7px 11px; border:1px solid #dfe6f2; border-radius:8px; background:#fff; color:#2443c0; text-decoration:none; font-size:13px; }
-.summary { display:flex; flex-wrap:wrap; gap:16px 42px; border-block:1px solid var(--line); padding:14px 0; }
-.summary small,.summary b { display:block; }.summary b { font-size:15px; }
-.tracking-grid { margin-top:24px; display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:clamp(18px,3vw,38px); }
-summary { color:var(--green); font-weight:600; cursor:pointer; }
-.ask-order { display:inline-block; margin-top:12px; font-weight:600; }
-@container(max-width:700px) { .tracking-grid { grid-template-columns:1fr; } }
-</style>
+<template>
+  <BuyerWorkspace :title="order?.product || '订单详情'" :description="order ? order.number + ' · 下单于 ' + order.ordered_on : '查看商品、运单和配送记录。'" eyebrow="订单详情">
+    <template #before><RouterLink class="buyer-back buyer-text-link" to="/buyer/orders">‹ 返回订单管理</RouterLink></template>
+    <template #actions><RouterLink v-if="order" class="buyer-button primary" :to="{ path: '/buyer/tracking', query: { order: order.number } }">查看物流 <BuyerIcon name="arrow" /></RouterLink></template>
+    <template v-if="snapshot && order">
+      <p v-if="error" role="alert" class="buyer-state">更新失败，当前展示上次记录。系统将自动重试。</p>
+      <div class="buyer-record-split">
+        <section><h2>订单商品</h2><div class="buyer-product-detail"><BuyerProduct :product="order.product" /><div><b>{{ order.product }}</b><p>{{ order.specification }} · 数量 {{ order.quantity }}</p></div><strong>{{ money(order.total_cents) }}</strong></div>
+          <h2 class="buyer-subheading">关联包裹</h2>
+          <p v-if="parcelError" class="buyer-state" role="status">{{ parcelError }} <button class="buyer-button" @click="loadParcels">重试</button></p>
+          <RouterLink v-for="parcel in parcels" :key="parcel.id" class="buyer-record-link" :to="{ path: '/buyer/tracking', query: { order: order.number, parcel: parcel.id } }">
+            <BuyerIcon name="box"/><span><b>{{ parcel.tracking_number }}</b><small>{{ parcel.carrier }}</small></span><span class="buyer-status" :class="shipmentTone(parcel.status)">{{ parcel.status }}</span><BuyerIcon name="chevron"/>
+          </RouterLink>
+          <RouterLink v-if="!parcels.length && !parcelError && order.tracking_number" class="buyer-record-link" :to="{ path: '/buyer/tracking', query: { order: order.number } }"><BuyerIcon name="box"/><span>{{ order.tracking_number }}</span><span class="buyer-status" :class="shipmentTone(order.status)">{{ order.status }}</span></RouterLink>
+        </section>
+        <section class="buyer-record-side"><h2>订单信息</h2><dl><dt>订单编号</dt><dd>{{ order.number }}</dd><dt>下单日期</dt><dd>{{ order.ordered_on }}</dd><dt>实付金额</dt><dd>{{ money(order.total_cents) }}</dd><dt v-if="snapshot.delivery">收货地址</dt><dd v-if="snapshot.delivery">{{ snapshot.delivery.destination }}</dd></dl>
+          <div class="buyer-record-actions"><RouterLink class="buyer-button" :to="{ path: '/buyer/assistant', query: { order: order.number } }"><BuyerIcon name="spark"/> 咨询此订单</RouterLink>
+          <RouterLink class="buyer-button" :to="{ path: '/buyer/tickets/new', query: { order: order.number } }">申请售后</RouterLink></div>
+        </section>
+      </div>
+      <details v-if="parcels.length <= 1" class="buyer-order-scans"><summary>查看订单物流记录</summary><div class="buyer-record-split"><ShipmentMap :events="snapshot.events" /><TrackingTimeline :events="snapshot.events" /></div></details>
+      <div class="buyer-order-scans"><OrderTicketProgress :number="order.number" /></div>
+    </template>
+    <div v-else-if="error" role="alert" class="buyer-state">{{ error }}。请返回列表查看当前账号的订单。</div>
+    <p v-else class="buyer-state">正在读取订单和物流…</p>
+  </BuyerWorkspace>
+</template>

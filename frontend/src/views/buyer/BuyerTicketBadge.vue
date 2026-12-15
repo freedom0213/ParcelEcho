@@ -11,10 +11,10 @@ const labels: Record<string, string> = {
 <template><span class="ticket-badge" :class="tones[status]">{{ labels[status] || status }}</span></template>
 
 <style scoped>
-.ticket-badge { display:inline-flex; align-items:center; gap:5px; width:max-content; padding:3px 8px; border-radius:6px; color:#4b5d77; background:#edf1f7; font-size:12px; font-weight:700; white-space:nowrap; }
+.ticket-badge { display:inline-flex; align-items:center; gap:5px; width:max-content; padding:3px 8px; border-radius:6px; color:var(--subtle); background:var(--soft); font-size:12px; font-weight:700; white-space:nowrap; }
 .ticket-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.waiting { color:#6650a6; background:#f0eaff; }
-.working { color:#284bdd; background:#edf2ff; }
-.action { color:#96511f; background:#fff1e3; }
-.resolved { color:#147653; background:#e7f6ed; }
+.waiting { color:var(--purple); background:var(--soft); }
+.working { color:var(--blue); background:var(--soft); }
+.action { color:var(--orange); background:var(--soft); }
+.resolved { color:var(--green); background:var(--soft); }
 </style>
