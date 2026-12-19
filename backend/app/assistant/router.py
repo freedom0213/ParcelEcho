@@ -13,10 +13,9 @@ from .schemas import (
     TicketAssistantReply, TicketAssistantRequest, TicketEvidenceReview,
 )
 from .service import answer_question, read_ai_observability
-from .support_investigation import run_support_investigation, saved_support_investigation
+from .support_investigation import legacy_steps, saved_support_investigation
 from .supervisor import orchestrate, replay
 from .supervisor_schemas import OrchestrateReply, OrchestrateRequest
-from .ticket_assistant import draft_ticket_reply
 from .ticket_evidence import review_ticket_evidence
 
 router = APIRouter(prefix="/api", tags=["回音助手"])
@@ -95,7 +94,7 @@ def source_investigation(ticket_id: int, user: SupportAccount, db: Database) -> 
 @router.post("/support/tickets/{ticket_id}/assistant", response_model=TicketAssistantReply)
 def ticket_assistant(ticket_id: int, data: TicketAssistantRequest, request: Request, user: SupportAccount):
     """使用该工单的证据和生效配置生成待复核草稿。"""
-    return draft_ticket_reply(request.app.state.sessions, user, ticket_id, data)
+    return orchestrate(request.app.state.sessions, user, ticket_id, data)
 
 
 @router.get("/support/tickets/{ticket_id}/evidence", response_model=TicketEvidenceReview)
@@ -107,7 +106,14 @@ def ticket_evidence(ticket_id: int, request: Request, user: SupportAccount):
 @router.post("/support/tickets/{ticket_id}/assistant/investigate", response_model=SupportInvestigationReply)
 def ticket_signature_investigation(ticket_id: int, data: SupportInvestigationRequest, request: Request, user: SupportAccount):
     """运行签收调查并保存可供客服回看、起草的结果。"""
-    return run_support_investigation(request.app.state.sessions, user, ticket_id, data)
+    investigation = OrchestrateRequest(**data.model_dump(), include_draft=False)
+    result = orchestrate(request.app.state.sessions, user, ticket_id, investigation, refresh_signature=True)
+    if result.status != "completed":
+        raise HTTPException(502, "签收调查未查全必要的凭证或未完成报告，请重试或手动核对物流证据。")
+    return SupportInvestigationReply(
+        assessment=result.report, steps=legacy_steps([step.model_dump() for step in result.steps]),
+        sources=result.sources, investigation_id=result.investigation_id, evidence_version=result.evidence_version,
+    )
 
 
 @router.get("/support/tickets/{ticket_id}/assistant/investigate", response_model=SupportInvestigationReply)

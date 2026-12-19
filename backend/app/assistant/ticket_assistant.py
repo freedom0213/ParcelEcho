@@ -2,27 +2,16 @@
 # 不代替客服发布。
 
 import json
-import logging
 
 from fastapi import HTTPException
-from openai import AuthenticationError
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
 
-from app.auth.models import Account
-from app.prompts.service import active_prompt
 from app.tickets.evidence_version import require_current_evidence
-from app.tickets.service import support_detail
 from . import service as model_service
-from .knowledge import knowledge_payload, lookup_knowledge
 from .repository import completed_support_investigation
-from .schemas import SignatureAssessment, TicketAssistantReply, TicketAssistantRequest
+from .schemas import SignatureAssessment, TicketAssistantRequest
 from .ticket_evidence import read_current_ticket_evidence
-from .trace import RunTrace
 
-logger = logging.getLogger(__name__)
 SCENE = "support_ticket_draft"
-AGENT = "工单助手"
 
 SYSTEM_PROMPT = """你是件有回音的客服工单助手，输出中文回复草稿，供客服人工复核。
 具体工单事实只能来自给出的物流扫描、签收记录、凭证、选定驿站报告和客服记录的核实结果。买家原话是待核实的描述。
@@ -72,118 +61,72 @@ def _parse_draft(reply: str) -> tuple[str, str | None]:
     return draft, review
 
 
-def draft_ticket_reply(sessions: sessionmaker, user: Account, ticket_id: int,
-                       data: TicketAssistantRequest) -> TicketAssistantReply:
-    """结合有效证据、已保存的调查和核实跟进结果生成待复核草稿。"""
-    with sessions() as db:
-        ticket = support_detail(db, user, ticket_id)
-        if data.evidence_version:
-            require_current_evidence(data.evidence_version, ticket.evidence_version)
-        reports = [event for event in ticket.events if event.kind == "station_report"]
-        report = next((item for item in reports if item.id == data.report_id), None)
-        if data.report_id is not None and report is None:
-            raise HTTPException(404, "该工单没有对应的驿站反馈")
-        source = None
-        if data.source_investigation_id:
-            saved = completed_support_investigation(db, ticket.id, data.source_investigation_id)
-            if saved is None:
-                raise HTTPException(404, "该工单没有这次已保存的调查，请运行一次新的签收调查。")
-            source = saved[0]
-            require_current_evidence(source.evidence_version, ticket.evidence_version)
-            observed_report_id = (source.observations.get("驿站反馈") or {}).get("id")
-            if report is not None and report.id != observed_report_id:
-                raise HTTPException(422, "所选驿站反馈未在本次调查中核对，请先复核这条反馈。")
-            if report is None and data.reply_action is None and observed_report_id is not None:
-                if not any(event.source_report_id == observed_report_id for event in ticket.events):
-                    report = next((event for event in reports if event.id == observed_report_id), None)
-        elif data.report_id is None and data.reply_action is None and reports:
-            report = reports[-1]
-        prompt = active_prompt(db, SCENE)
-        version, style = prompt.version, prompt.content
+def draft_materials(db, ticket, data: TicketAssistantRequest):
+    """绑定客服选中的调查和反馈，禁止跨单或混用不同版本的材料。"""
+    reports = [event for event in ticket.events if event.kind == "station_report"]
+    report = next((item for item in reports if item.id == data.report_id), None)
+    if data.report_id is not None and report is None:
+        raise HTTPException(404, "该工单没有对应的驿站反馈")
+    source = None
+    if data.source_investigation_id:
+        saved = completed_support_investigation(db, ticket.id, data.source_investigation_id)
+        if saved is None:
+            raise HTTPException(404, "该工单没有这次已保存的调查，请运行一次新的签收调查。")
+        source = saved[0]
+        require_current_evidence(source.evidence_version, ticket.evidence_version)
+        observed_report_id = (source.observations.get("驿站反馈") or {}).get("id")
+        if report is not None and report.id != observed_report_id:
+            raise HTTPException(422, "所选驿站反馈未在本次调查中核对，请先复核这条反馈。")
+        if report is None and data.reply_action is None and observed_report_id is not None:
+            if not any(event.source_report_id == observed_report_id for event in ticket.events):
+                report = next((event for event in reports if event.id == observed_report_id), None)
+    elif data.report_id is None and data.reply_action is None and reports:
+        report = reports[-1]
+    return source, report
 
-    key = model_service.model_key()
-    if not key:
-        raise HTTPException(503, "工单助手尚未配置模型，请检查服务端配置")
-    trace = RunTrace(ticket.order_number, prompt_key=SCENE, prompt_version=version, ticket_id=ticket.id)
-    status = "失败"
-    try:
-        if source is not None:
-            evidence = trace.run(AGENT, "reuse_signature_investigation", lambda: source.observations,
-                                 lambda _: f"使用签收调查 {source.number} 的原始证据")
-        else:
-            evidence = read_current_ticket_evidence(sessions, ticket, trace) if data.use_current_evidence else ticket.evidence or {}
-        facts = {name: evidence[name] for name in (
-            "运单号", "最新物流", "上一次物流", "距最近扫描小时数", "签收", "凭证", "已查凭证类型", "待核实", "核对建议",
-        ) if name in evidence}
-        signature_status = (facts.get("签收") or {}).get("status")
-        exchanges = [event for event in ticket.events if event.kind in {"buyer_message", "reply", "reopen_requested"}]
-        latest_buyer = next((event.text for event in reversed(exchanges)
-                             if event.kind in {"buyer_message", "reopen_requested"}), None)
-        search_query = " ".join(dict.fromkeys(part[:36] for part in (
-            ticket.issue_type, signature_status, latest_buyer, ticket.question, data.message,
-        ) if part))
-        chunks = lookup_knowledge(sessions, trace, search_query, audience="support_internal",
-                                  agent=AGENT, tool="search_ticket_knowledge")
-        action = data.reply_action
-        if report:
-            action = "complete" if report.outcome == "found" else "reply"
-        elif source is not None and action is None:
-            action = "progress"
-        payload = {
-            "工单号": ticket.id,
-            "订单号": ticket.order_number,
-            "工单状态": ticket.status,
-            "问题类型": ticket.issue_type,
-            "买家原话": ticket.question,
-            "买家最新补充或重开说明": latest_buyer if latest_buyer != ticket.question else None,
-            "近期往来": [{"类型": event.kind, "内容": event.text} for event in exchanges[-6:]],
-            "证据": facts,
-            "驿站反馈": evidence.get("驿站反馈") if source is not None else report.model_dump() if report else None,
-            "当前回复方式": REPLY_ACTIONS.get(action),
-            "发布后买家可用的操作": BUYER_ACTIONS.get(action),
-            "通用处理资料": knowledge_payload(chunks),
-            "客服要求": data.message,
-            "风格偏好": style,
-        }
-        _add_notes(ticket, payload)
-        system_prompt = SYSTEM_PROMPT
-        if source is not None:
-            payload["关联签收调查"] = {"编号": source.number, "客服参考意见": source.assessment}
-            system_prompt += "\n关联签收调查中的客服参考意见是模型整理的建议。核对事实时只使用原始扫描、凭证和驿站反馈。"
-        if ticket.issue_type == "包裹破损":
-            system_prompt += "\n" + DAMAGE_PROMPT + "\n" + DAMAGE_ACTION_PROMPTS.get(action, "")
-        response = model_service.build_model(key).invoke([
-            ("system", system_prompt),
-            ("human", json.dumps(payload, ensure_ascii=False)),
-        ])
-        draft, review = _parse_draft(response.text)
-        with sessions() as db:
-            # 工单可能在模型返回前已经转派，旧负责人不能再拿到草稿。
-            current = support_detail(db, user, ticket_id)
-            if source is not None:
-                require_current_evidence(source.evidence_version, current.evidence_version)
-        trace.mark_answer_ready(agent=AGENT, evidence="已生成待客服复核的回复草稿。")
-        status = "完成"
-    except AuthenticationError:
-        raise HTTPException(502, "模型凭证验证失败，请检查服务端配置") from None
-    except HTTPException:
-        raise
-    except Exception as error:
-        logger.warning("ticket_assistant_failed run=%s type=%s", trace.number, type(error).__name__)
-        raise HTTPException(502, "工单助手暂时无法生成草稿，请稍后重试") from None
-    finally:
-        try:
-            trace.persist(sessions, status)
-        except SQLAlchemyError:
-            logger.warning("assistant_trace_write_failed request=%s", trace.number)
 
-    return TicketAssistantReply(
-        ticket_id=ticket.id, report_id=report.id if report else None, draft=draft,
-        review=review, latest_event_id=ticket.events[-1].id if ticket.events else None,
-        evidence_version=ticket.evidence_version,
-        investigation_id=trace.number, prompt_version=version, sources=list(trace.sources.values()),
-        source_investigation_id=source.number if source is not None else None, reply_action=action,
-    )
+def draft_node(key, ticket, data, evidence, snippets, style, source, report):
+    """在报告子图中按客服选择的回复方式生成旧页面可编辑的草稿。"""
+    facts = {name: evidence[name] for name in (
+        "运单号", "最新物流", "上一次物流", "距最近扫描小时数", "签收", "凭证", "已查凭证类型", "待核实", "核对建议",
+    ) if name in evidence}
+    exchanges = [event for event in ticket.events if event.kind in {"buyer_message", "reply", "reopen_requested"}]
+    latest_buyer = next((event.text for event in reversed(exchanges)
+                         if event.kind in {"buyer_message", "reopen_requested"}), None)
+    action = data.reply_action
+    if report:
+        action = "complete" if report.outcome == "found" else "reply"
+    elif source is not None and action is None:
+        action = "progress"
+    payload = {
+        "工单号": ticket.id,
+        "订单号": ticket.order_number,
+        "工单状态": ticket.status,
+        "问题类型": ticket.issue_type,
+        "买家原话": ticket.question,
+        "买家最新补充或重开说明": latest_buyer if latest_buyer != ticket.question else None,
+        "近期往来": [{"类型": event.kind, "内容": event.text} for event in exchanges[-6:]],
+        "证据": facts,
+        "驿站反馈": evidence.get("驿站反馈") if source is not None else report.model_dump() if report else None,
+        "当前回复方式": REPLY_ACTIONS.get(action),
+        "发布后买家可用的操作": BUYER_ACTIONS.get(action),
+        "通用处理资料": snippets,
+        "客服要求": data.message,
+        "风格偏好": style,
+    }
+    _add_notes(ticket, payload)
+    system_prompt = SYSTEM_PROMPT
+    if source is not None:
+        payload["关联签收调查"] = {"编号": source.number, "客服参考意见": source.assessment}
+        system_prompt += "\n关联签收调查中的客服参考意见是模型整理的建议。核对事实时只使用原始扫描、凭证和驿站反馈。"
+    if ticket.issue_type == "包裹破损":
+        system_prompt += "\n" + DAMAGE_PROMPT + "\n" + DAMAGE_ACTION_PROMPTS.get(action, "")
+    response = model_service.build_model(key).invoke([
+        ("system", system_prompt),
+        ("human", json.dumps(payload, ensure_ascii=False)),
+    ])
+    draft, review = _parse_draft(response.text)
+    return {"draft": draft, "review": review, "reply_action": action}
 
 
 def _add_notes(ticket, payload):

@@ -14,7 +14,8 @@ from app.logistics.signature import latest_signature
 from app.prompts.service import active_prompt
 from app.tickets.evidence_version import require_current_evidence
 from app.tickets.service import support_detail
-from . import service
+from . import service, ticket_assistant
+from .schemas import TicketAssistantReply, TicketAssistantRequest
 from .knowledge import knowledge_payload, lookup_knowledge
 from .models import AssistantRunContext, InvestigationRun, SupportInvestigationResult
 from .repository import completed_support_investigation
@@ -72,7 +73,8 @@ class BudgetTrace(RunTrace):
     def run(self, agent, name, action, summary):
         """主管决策单独计数。"""
         if name != "plan":
-            self.reserve(next(key for key, label in LABELS.items() if label == agent))
+            self.reserve("logistics" if name == "read_signature" else
+                         next(key for key, label in LABELS.items() if label == agent))
         return super().run(agent, name, action, summary)
 
 
@@ -138,8 +140,10 @@ def _graph(supervise, execute):
     return graph.compile()
 
 
-def orchestrate(sessions, user, ticket_id, data):
+def orchestrate(sessions, user, ticket_id, data, *, refresh_signature=False) -> OrchestrateReply | TicketAssistantReply:
     """预加载授权快照，在写事务里复验后保存一次运行。"""
+    drafting = isinstance(data, TicketAssistantRequest)
+    question = data.message if drafting else data.question
     started = perf_counter()
     with sessions() as db:
         ticket = support_detail(db, user, ticket_id)
@@ -147,22 +151,42 @@ def orchestrate(sessions, user, ticket_id, data):
             require_current_evidence(data.evidence_version, ticket.evidence_version)
         if ticket.issue_type not in REQUIRED:
             raise HTTPException(422, "暂不支持该工单类型")
-        saved = completed_support_investigation(db, ticket_id)
-        reused = saved is not None and saved[0].evidence_version == ticket.evidence_version
-        cached = {**saved[0].observations, "复用来源": saved[0].number} if reused else {}
-        plan = active_prompt(db, PLAN_SCENE)
-        plan_version, instruction = plan.version, PLAN_PROMPT + "\n规划偏好：" + plan.content
+        if refresh_signature and ticket.issue_type != "签收核实":
+            raise HTTPException(422, "试点暂支持签收核实工单")
+        # 明确选择的调查优先。重新调查按钮必须重新查证，不能自动复用。
+        source = feedback_report = None
+        if drafting:
+            source, feedback_report = ticket_assistant.draft_materials(db, ticket, data)
+        elif not refresh_signature:
+            saved = completed_support_investigation(db, ticket_id)
+            if saved and saved[0].evidence_version == ticket.evidence_version:
+                source = saved[0]
+        reused = source is not None
+        cached = {**source.observations, "复用来源": source.number} if reused else {}
+        use_snapshot = drafting and not data.use_current_evidence and not reused
+        if use_snapshot:
+            cached = ticket.evidence or {}
+        if not drafting:
+            plan = active_prompt(db, PLAN_SCENE)
+            instruction = PLAN_PROMPT + "\n规划偏好：" + plan.content
         prompt = active_prompt(db, SCENE)
         version, style = prompt.version, prompt.content
     key = service.model_key()
     if not key:
         raise HTTPException(503, "工单助手尚未配置模型")
-    trace = BudgetTrace(ticket.order_number, prompt_key=PLAN_SCENE, prompt_version=plan_version, ticket_id=ticket_id)
+    trace = BudgetTrace(ticket.order_number, prompt_key=SCENE if drafting else PLAN_SCENE,
+                        prompt_version=version if drafting else plan.version, ticket_id=ticket_id)
     trace.started = started
+    if drafting and reused:
+        trace.run(LABELS["report"], "reuse_signature_investigation", lambda: cached,
+                  lambda _: f"使用签收调查 {source.number} 的原始证据")
     deadline = started + MAX_SECONDS
     latest = next((e.text for e in reversed(ticket.events)
                    if e.kind in {"buyer_message", "reopen_requested"}), ticket.question)
     required = REQUIRED[ticket.issue_type]
+    if drafting:
+        # 起草只使用页面选中的材料，仍要检索适用规则，不能擅自替换证据。
+        required = (() if reused or use_snapshot else required) + ("knowledge",)
     feedback = any(e.kind == "station_report" for e in ticket.events)
 
     def supervise(state):
@@ -180,7 +204,8 @@ def orchestrate(sessions, user, ticket_id, data):
         fallback = waiting[0] if waiting else "report"
         allowed = [fallback]
         status = (_facts(results).get("签收") or {}).get("status")
-        if not reused and attempts.get("knowledge", 0) < 2 and (
+        can_search = not (drafting or reused) and (not refresh_signature or "logistics" in results)
+        if can_search and attempts.get("knowledge", 0) < 2 and (
             "knowledge" not in results or results["knowledge"].status == "failed"
             or results["knowledge"].facts.get("signature_status") != status
         ):
@@ -188,9 +213,11 @@ def orchestrate(sessions, user, ticket_id, data):
 
         def decide():
             """保留模型任务描述，仅执行经规则校验的路由。"""
+            if drafting:
+                return fallback, TASKS[fallback]
             if reused:
                 return "report", "复用同版本证据并生成报告"
-            board = {"工单类型": ticket.issue_type, "客服问题": data.question, "买家陈述": latest,
+            board = {"工单类型": ticket.issue_type, "客服问题": question, "买家陈述": latest,
                      "有驿站反馈": feedback, "必需任务": missing, "可选任务": allowed,
                      "结果": {k: v.model_dump(exclude={"facts"}) for k, v in results.items()}}
             decision = _choose(key, board, deadline, instruction)
@@ -208,7 +235,12 @@ def orchestrate(sessions, user, ticket_id, data):
             require_current_evidence(ticket.evidence_version, current.evidence_version)
             tracking = tracking_for_ticket(db, ticket.order_number, ticket.parcel_id)
         events = tracking.events
-        scan = latest_signature(events)
+        if refresh_signature:
+            # 保留管理页用于定位签收报告的角色标识，实际凭证工具仍归签收子图。
+            scan = trace.run("客服签收调查", "read_signature", lambda: latest_signature(events),
+                             lambda event: f"事件 #{event.sequence} · {event.status}" if event else "暂无签收类扫描")
+        else:
+            scan = latest_signature(events)
         status = events[0].status if events else None
         gap = _scan_gap(events[0].occurred_at) if events else None
         flags = ["exception"] if status in EXCEPTION_SCANS else []
@@ -224,19 +256,28 @@ def orchestrate(sessions, user, ticket_id, data):
         """仅按任务类型调用固定工具，参数不由模型提供。"""
         name, ctx = job.agent, job.context
         if name == "logistics":
-            facts = trace.run(LABELS[name], "query_tracking", query_tracking,
+            read = query_tracking
+            if drafting and ticket.issue_type != "签收核实":
+                # 保留核对面板中按破损陈述与扫描间隔生成的提示。
+                def read():
+                    """使用与页面核对按钮相同的物流判定。"""
+                    return ticket_assistant.read_current_ticket_evidence(sessions, ticket, None)
+
+            facts = trace.run(LABELS[name], "query_tracking", read,
                               lambda f: f"{f['运单号']} · {(f['最新物流'] or {}).get('status', '暂无扫描')}")
             return SubAgentResult(agent=name, facts=facts, summary=(facts["最新物流"] or {}).get("status", "暂无扫描"))
         if name == "signature":
             initial = {"运单号": ctx["运单号"], "最新物流": ctx["最新物流"], "签收扫描": ctx["签收"]}
             facts, assessment = signature_node(sessions, user, ticket, initial, trace, key, data, style,
-                                               limit=LIMITS[name])
+                                               limit=LIMITS[name], evidence_only=drafting)
+            if drafting:
+                return SubAgentResult(agent=name, facts=facts, summary="已核对签收材料")
             facts.update(待核实=assessment.pending, 核对建议=assessment.recommendation)
             return SubAgentResult(agent=name, facts=facts, summary=assessment.confirmed, gaps=[assessment.pending])
         if name == "knowledge":
             trace.reserve(name)
             query = " ".join(dict.fromkeys(p[:36] for p in (
-                ticket.issue_type, ctx["status"], latest, ticket.question, data.question) if p))
+                ticket.issue_type, ctx["status"], latest, ticket.question, question) if p))
             try:
                 chunks = lookup_knowledge(sessions, trace, query, audience="support_internal",
                                           agent=LABELS[name], tool="search_ticket_knowledge")
@@ -250,13 +291,18 @@ def orchestrate(sessions, user, ticket_id, data):
                                   facts={"snippets": knowledge_payload(chunks), "knowledge_status": trace.knowledge_status,
                                          "signature_status": ctx["status"]},
                                   evidence_refs=[str(c.source.chunk_id) for c in chunks])
-        output = report_node(key, ticket, data, ctx["facts"], ctx["gaps"], ctx["snippets"], style)
-        return SubAgentResult(agent=name, facts=output, summary="已生成待客服复核的调查结论。")
+        if drafting:
+            output = ticket_assistant.draft_node(key, ticket, data, ctx["facts"], ctx["snippets"],
+                                                 style, source, feedback_report)
+        else:
+            output = report_node(key, ticket, data, ctx["facts"], ctx["gaps"], ctx["snippets"], style)
+        summary = "已生成待客服复核的回复草稿。" if drafting else "已生成待客服复核的调查结论。"
+        return SubAgentResult(agent=name, facts=output, summary=summary)
 
     def execute(state):
         """隔离子图异常，报告最多生成一次。"""
         name, results = state["next_agent"], state["results"]
-        facts = cached.copy() if reused else _facts(results)
+        facts = cached.copy() if reused or use_snapshot else _facts(results)
         context = {}
         if name == "signature":
             context = facts
@@ -265,7 +311,7 @@ def orchestrate(sessions, user, ticket_id, data):
         elif name == "report":
             # 旧模型建议不作为本轮原始证据。
             evidence = {k: v for k, v in facts.items() if k not in {"复用来源", "待核实", "核对建议"}}
-            context = {"facts": evidence, "gaps": [g for v in results.values() for g in v.gaps],
+            context = {"facts": facts if drafting else evidence, "gaps": [g for v in results.values() for g in v.gaps],
                        "snippets": results["knowledge"].facts.get("snippets", []) if "knowledge" in results else []}
         job = SubAgentTask(agent=name, task=state["task"], ticket_id=ticket_id, order_number=ticket.order_number,
                            parcel_id=ticket.parcel_id, evidence_version=ticket.evidence_version, context=context)
@@ -288,10 +334,33 @@ def orchestrate(sessions, user, ticket_id, data):
 
     state = _graph(supervise, execute).invoke({"results": {}, "attempts": {}, "decisions": 0})
     results = state["results"]
-    facts = cached.copy() if reused else _facts(results)
+    facts = cached.copy() if reused or use_snapshot else _facts(results)
     output = results["report"].facts if "report" in results else {}
     incomplete = (state.get("exhausted") or trace.exhausted or perf_counter() >= deadline or not output
                   or any(r.status == "failed" for r in results.values()))
+    def verify(db):
+        """与转派或证据更新串行，禁止返回过期结果。"""
+        require_current_evidence(ticket.evidence_version, support_detail(db, user, ticket_id).evidence_version)
+
+    prompted = ("report",) if drafting else ("signature", "report")
+    trace.agent_prompts = {name: {"key": SCENE, "version": version, "system": 1}
+                           for name in prompted if name in results}
+    # 已在执行的外部请求不能强行终止。冻结轨迹，迟到的结果不能改写回看。
+    with trace.lock:
+        snapshot = copy(trace)
+        snapshot.steps = [dict(s) for s in trace.steps if "elapsed_ms" in s]
+        snapshot.sources = trace.sources.copy()
+    if drafting:
+        # 起草运行只保存轨迹，不能覆盖最近一次调查或成为新的证据来源。
+        snapshot.persist(sessions, "失败" if incomplete else "完成", before_result=verify)
+        if incomplete:
+            raise HTTPException(502, "工单助手暂时无法生成草稿，请稍后重试")
+        return TicketAssistantReply(
+            ticket_id=ticket.id, report_id=feedback_report.id if feedback_report else None,
+            latest_event_id=ticket.events[-1].id if ticket.events else None, evidence_version=ticket.evidence_version,
+            investigation_id=trace.number, prompt_version=version, sources=list(snapshot.sources.values()),
+            source_investigation_id=source.number if reused else None, **output,
+        )
     report = output.get("report") or {
         "confirmed": "；".join(r.summary for r in results.values() if r.status == "ok" and r.agent in required)[:600]
                      or (facts.get("最新物流") or {}).get("status") or "暂无已核实结论",
@@ -301,17 +370,6 @@ def orchestrate(sessions, user, ticket_id, data):
             r.gaps[0] for r in results.values() if r.status == "failed") + report["pending"])[:600]
     facts.update(待核实=report["pending"], 核对建议=report["recommendation"])
 
-    def verify(db):
-        """与转派或证据更新串行，禁止返回过期结果。"""
-        require_current_evidence(ticket.evidence_version, support_detail(db, user, ticket_id).evidence_version)
-
-    trace.agent_prompts = {name: {"key": SCENE, "version": version, "system": 1}
-                           for name in ("signature", "report") if name in results}
-    # 已在执行的外部请求不能强行终止。冻结轨迹，迟到的结果不能改写回看。
-    with trace.lock:
-        snapshot = copy(trace)
-        snapshot.steps = [dict(s) for s in trace.steps if "elapsed_ms" in s]
-        snapshot.sources = trace.sources.copy()
     snapshot.persist(sessions, "部分完成" if incomplete else "完成", before_result=verify,
                   result=SupportInvestigationResult(number=trace.number, evidence_version=ticket.evidence_version,
                                                     observations=facts, assessment=report))

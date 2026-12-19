@@ -459,20 +459,28 @@ class FakeSupportInvestigationModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs):
         """接收工具绑定，以便真实 Agent 图执行模型请求的调用。"""
         assert {tool.name for tool in tools} == {
-            "read_station_records", "read_delivery_proof", "read_station_feedback", "search_ticket_knowledge", "SignatureAssessment",
+            "read_station_records", "read_delivery_proof", "read_station_feedback", "SignatureAssessment",
         }
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         """首轮根据运单扫描选择补查，拿到工具结果后给出测试结论。"""
         last = messages[-1]
-        if isinstance(last, ToolMessage) or self.without_tools:
+        payload = {} if isinstance(last, ToolMessage) else json.loads(last.content)
+        if "可选任务" in payload:
+            choices = payload["可选任务"]
+            name = "knowledge" if "处理流程" in payload["客服问题"] and "knowledge" in choices else choices[0]
+            answer = AIMessage(content=json.dumps({"next_agent": name, "task": "核对材料", "reason": "测试"}))
+        elif "include_draft" in payload:
+            answer = AIMessage(content=json.dumps({
+                "confirmed": "已有物流扫描。", "pending": "核实实际收件情况。", "recommendation": "由客服判断下一步。",
+            }))
+        elif isinstance(last, ToolMessage) or self.without_tools:
             answer = AIMessage(content="", tool_calls=[{
                 "name": "SignatureAssessment", "id": "assessment",
                 "args": {"confirmed": "已有物流扫描。", "pending": "核实实际收件情况。", "recommendation": "由客服判断下一步。"},
             }])
         else:
-            payload = json.loads(last.content)
             scan = payload["签收扫描"]
             station = scan["status"] == "驿站代收"
             tools = ["read_station_records" if station else "read_delivery_proof"]
@@ -481,8 +489,6 @@ class FakeSupportInvestigationModel(BaseChatModel):
             calls = [
                 {"name": name, "args": {}, "id": name} for name in tools
             ]
-            if "处理流程" in payload["客服问题"]:
-                calls.append({"name": "search_ticket_knowledge", "args": {"query": "驿站代收"}, "id": "knowledge"})
             answer = AIMessage(content="", tool_calls=calls)
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
@@ -925,3 +931,40 @@ def test_support_investigation_migration_preserves_legacy_runs(tmp_path):
             assert db.get(InvestigationRun, LEGACY_RUN) is not None
             assert db.execute(select(SupportInvestigationResult)).all() == []
             assert db.scalar(select(revisions.c.revision).where(revisions.c.revision == SUPPORT_INVESTIGATION_REVISION))
+
+
+def test_legacy_endpoints_share_supervisor_without_replacing_investigation(clients, monkeypatch):
+    """旧调查、回看与指定调查起草共用主管图，草稿不覆盖调查。"""
+    app, support, _ = clients
+    ticket_id, _, report_id, _ = add_ticket(app)
+    with app.state.sessions() as db:
+        for _ in range(2):
+            apply_demo(db, "PE-1001", "advance")
+            db.commit()
+    path = f"/api/support/tickets/{ticket_id}/assistant"
+    monkeypatch.setattr(service, "build_model", lambda key: FakeSupportInvestigationModel())
+    original = support.post(path + "/investigate", json={}).json()
+    assert set(original) == {"assessment", "steps", "sources", "investigation_id", "evidence_version", "is_current"}
+    replay = support.get(path + "/orchestrate").json()
+    assert replay["investigation_id"] == original["investigation_id"]
+    assert [p["agent"] for p in replay["plan"]] == ["logistics", "signature", "report"]
+    assert replay["report"] == original["assessment"] and replay["draft"] is None
+    assert all(s["tool"] != "plan" for s in original["steps"])
+
+    def invoke(messages):
+        """起草读取已核对的那条反馈。"""
+        payload = json.loads(messages[1][1])
+        assert payload["驿站反馈"]["id"] == report_id
+        return SimpleNamespace(text='{"review":"复核反馈","draft":"请核对领取位置。"}')
+
+    monkeypatch.setattr(service, "build_model", lambda key: SimpleNamespace(invoke=invoke))
+    result = support.post(path, json={"message": "起草", "source_investigation_id": original["investigation_id"]})
+    assert result.status_code == 200
+    reply = result.json()
+    assert reply["reply_action"] == "complete" and reply["report_id"] == report_id
+    run = support.get(OBSERVABILITY, params={"number": reply["investigation_id"]}).json()["runs"][0]
+    assert [s["agent"] for s in run["steps"] if s["tool"] == "plan"] == ["主管", "主管"]
+    assert [s["agent"] for s in run["steps"] if s["tool"] == "answer_ready"] == ["规则子 Agent", "报告与草稿子 Agent"]
+    assert not any(s["tool"] == "query_tracking" for s in run["steps"])
+    assert support.get(path + "/investigate").json() == original
+    assert support.get(path + "/orchestrate").json() == replay
