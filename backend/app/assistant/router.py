@@ -14,6 +14,8 @@ from .schemas import (
 )
 from .service import answer_question, read_ai_observability
 from .support_investigation import run_support_investigation, saved_support_investigation
+from .supervisor import orchestrate, replay
+from .supervisor_schemas import OrchestrateReply, OrchestrateRequest
 from .ticket_assistant import draft_ticket_reply
 from .ticket_evidence import review_ticket_evidence
 
@@ -113,3 +115,15 @@ def read_ticket_signature_investigation(ticket_id: int, request: Request, user: 
                                         investigation_id: InvestigationNumber | None = None):
     """回看指定调查，未指定编号时读取该工单最近保存的调查。"""
     return saved_support_investigation(request.app.state.sessions, user, ticket_id, investigation_id)
+
+
+@router.post("/support/tickets/{ticket_id}/assistant/orchestrate", response_model=OrchestrateReply)
+def run_orchestration(ticket_id: int, data: OrchestrateRequest, request: Request, user: SupportAccount):
+    """执行只读客服调查。"""
+    return orchestrate(request.app.state.sessions, user, ticket_id, data)
+
+
+@router.get("/support/tickets/{ticket_id}/assistant/orchestrate", response_model=OrchestrateReply)
+def read_orchestration(ticket_id: int, user: SupportAccount, db: Database):
+    """回看最近一次主管编排。"""
+    return replay(db, user, ticket_id)
