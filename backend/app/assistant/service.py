@@ -281,16 +281,17 @@ def read_ai_observability(db: Session, user: Account, number: str | None) -> dic
     require_role(user, "support")
     return {
         "model": MODEL, "graph_limit": GRAPH_LIMIT, "configured": bool(model_key()),
-        "agents": ["主 Agent", "物流调查子 Agent", "工单助手"],
+        "agents": ["主 Agent", "主管 Agent", "物流子 Agent", "签收子 Agent", "规则子 Agent", "报告与草稿子 Agent"],
         "tools": ["list_my_orders", "query_tracking", "investigate_signature",
                   "read_signature", "read_station_records", "read_delivery_proof", "assess_signature",
-                  "search_logistics_faq", "search_ticket_knowledge"],
+                  "search_logistics_faq", "search_ticket_knowledge", "read_station_feedback",
+                  "reuse_signature_investigation", "plan", "answer_ready"],
         "runs": [{"number": run.number, "order_number": run.order_number,
                   "started_at": run.started_at, "status": run.status,
                   "elapsed_ms": run.elapsed_ms, "steps": run.steps,
                   "context": {
                       "prompt_key": context.prompt_key, "prompt_version": context.prompt_version,
-                      "ticket_id": context.ticket_id, "knowledge_status": context.knowledge_status,
+                      "agent_prompts": context.agent_prompts, "ticket_id": context.ticket_id, "knowledge_status": context.knowledge_status,
                       "knowledge_elapsed_ms": context.knowledge_elapsed_ms, "sources": context.sources,
                   } if context else None} for run, context in recent_runs(db, number)],
     }

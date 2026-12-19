@@ -44,6 +44,7 @@ class AssistantRunContext(Base):
     knowledge_status: Mapped[str]
     knowledge_elapsed_ms: Mapped[int]
     sources: Mapped[list[dict]] = mapped_column(JSON)
+    agent_prompts: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class SupportInvestigationResult(Base):

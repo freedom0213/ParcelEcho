@@ -32,6 +32,8 @@ class RunTrace:
     # 初始化本轮追踪编号、计时、提示词版本、证据收集容器及可选的事件出口。
     def __init__(self, order_number: str | None, *, prompt_key: str, prompt_version: int,
                  ticket_id: int | None = None, emit=None):
+        """初始化单次运行的步骤与来源。"""
+        self.agent_prompts = None
         self.number = uuid4().hex
         self.order_number = order_number
         self.started_at = datetime.now(timezone.utc).isoformat()
@@ -123,7 +125,7 @@ class RunTrace:
                 steps=self.steps,
             ), handoff, AssistantRunContext(
                 number=self.number, prompt_key=self.prompt_key, prompt_version=self.prompt_version,
-                ticket_id=self.ticket_id, knowledge_status=self.knowledge_status,
+                agent_prompts=self.agent_prompts, ticket_id=self.ticket_id, knowledge_status=self.knowledge_status,
                 knowledge_elapsed_ms=self.knowledge_elapsed_ms,
                 sources=[source.model_dump() for source in self.sources.values()],
             ), result=result)

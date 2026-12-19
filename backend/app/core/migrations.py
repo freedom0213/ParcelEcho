@@ -36,6 +36,7 @@ TICKET_ASSIGNMENT_REVISION = "0011_ticket_assignment"
 STAFF_REPLY_DRAFT_REVISION = "0012_staff_reply_drafts"
 VERIFICATION_TASK_REVISION = "0013_verification_tasks"
 REPLY_PUBLICATION_REVISION = "0014_reply_publications"
+AGENT_PROMPTS_REVISION = "0016_agent_prompts"
 PARCEL_REVISION = "0015_parcel_scope"
 PARCEL_TABLES = (Parcel.__table__, ParcelScan.__table__, ParcelEvidence.__table__, TicketParcel.__table__)
 VERIFICATION_TABLES = (VerificationRecord.__table__, VerificationTask.__table__)
@@ -181,4 +182,12 @@ def initialize_schema(engine: Engine) -> None:
             """)
             connection.execute(revisions.insert().values(
                 revision=PARCEL_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        if AGENT_PROMPTS_REVISION not in applied:
+            # 新库已由当前 ORM 建列，旧库保留历史空值。
+            columns = inspect(connection).get_columns("ai_run_context")
+            if not any(column["name"] == "agent_prompts" for column in columns):
+                connection.exec_driver_sql("ALTER TABLE ai_run_context ADD COLUMN agent_prompts JSON")
+            connection.execute(revisions.insert().values(
+                revision=AGENT_PROMPTS_REVISION, applied_at=datetime.now(timezone.utc),
             ))

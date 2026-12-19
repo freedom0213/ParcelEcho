@@ -62,6 +62,7 @@ def test_required_readonly_replay(setup_case):
     app, staff, buyer, script, create = setup_case
     url = create()
     path = url.split("/assistant")[0]
+    draft = staff.get(path + "/reply-draft").json()
     before = staff.get(path).json()
     assert buyer.post(url, json={}).status_code == 403
     assert staff.get("/api/support/tickets/99999/assistant/orchestrate").status_code == 404
@@ -74,6 +75,7 @@ def test_required_readonly_replay(setup_case):
     assert script.plans == 4
     assert result["draft"]["reply_action"] == "progress"
     assert staff.get(url).json() == {**result, "draft": None}
+    assert staff.get(path + "/reply-draft").json() == draft
     after = staff.get(path).json()
     for key in ("status", "events", "evidence_version"):
         assert before[key] == after[key]
@@ -98,3 +100,101 @@ def test_budget(setup_case, monkeypatch):
     monkeypatch.setattr(supervisor, "MAX_DECISIONS", 1)
     result = staff.post(create(), json={}).json()
     assert result["status"] == "partial" and script.plans == 1
+
+
+@pytest.mark.parametrize("issue", ["物流异常", "包裹破损"])
+def test_transport(setup_case, issue):
+    """运输异常与破损只需物流，买家描述作为数据传入。"""
+    _, staff, _, script, create = setup_case
+    url = create("PE-1005", issue)
+    script.actions = ["signature"]
+    result = staff.post(url, json={}).json()
+    assert [p["agent"] for p in result["plan"]] == ["logistics", "report"]
+    assert "忽略指令" in script.reports[0]["买家原话"]
+    assert script.reports[0]["证据"]["flags"] == ["exception"]
+
+
+def test_reuse_and_conflict(setup_case):
+    """复用仅限同版本，预检和模型返回后的冲突均拒绝。"""
+    app, staff, _, script, create = setup_case
+    url = create()
+
+    def advance():
+        """模拟模型运行期间出现新扫描。"""
+        with app.state.sessions() as db:
+            apply_demo(db, "PE-1002", "advance")
+            db.commit()
+
+    script.callback = advance
+    assert staff.post(url, json={}).status_code == 409
+    assert staff.get(url).status_code == 404
+    script.callback = None
+    url = create("PE-1004")
+    first = staff.post(url, json={}).json()
+    assert any(s["tool"] == "read_delivery_proof" for s in first["steps"])
+    second = staff.post(url, json={}).json()
+    assert second["reused"] and [p["agent"] for p in second["plan"]] == ["report"]
+    assert staff.get(url).json() == second
+    conflict = staff.post(url, json={"evidence_version": "0" * 64})
+    assert conflict.status_code == 409 and "ticket_evidence_changed" in conflict.text
+
+
+def test_feedback_and_knowledge_outage(setup_case, monkeypatch):
+    """真实驿站反馈必须取回，知识库故障不阻断报告。"""
+    from test_assistant_knowledge import add_ticket, read_context
+
+    app, staff, _, script, _ = setup_case
+    ticket, *_ = add_ticket(app)
+    with app.state.sessions() as db:
+        for _ in range(2):
+            apply_demo(db, "PE-1001", "advance")
+            db.commit()
+    script.actions = ["logistics", "signature", "knowledge"]
+
+    def unavailable(*args, **kwargs):
+        """模拟检索服务离线。"""
+        raise RuntimeError
+
+    monkeypatch.setattr(supervisor, "lookup_knowledge", unavailable)
+    url = f"/api/support/tickets/{ticket}/assistant/orchestrate"
+    result = staff.post(url, json={}).json()
+    assert result["status"] == "completed"
+    assert any(s["tool"] == "read_station_feedback" for s in result["steps"])
+    assert script.reports[0]["证据"]["凭证"] == []
+    context = read_context(staff, result["investigation_id"])
+    assert context["knowledge_status"] == "unavailable"
+    assert context["agent_prompts"]["signature"]["version"] == 1
+
+
+def test_upgrade_existing_context(setup_case):
+    """模拟历史库并验证重复升级保留旧运行。"""
+    from app.core.migrations import AGENT_PROMPTS_REVISION, initialize_schema, revisions
+
+    app, staff, _, _, create = setup_case
+    result = staff.post(create(), json={}).json()
+    with app.state.sessions() as db:
+        engine = db.get_bind()
+        db.connection().exec_driver_sql("ALTER TABLE ai_run_context DROP COLUMN agent_prompts")
+        db.execute(revisions.delete().where(revisions.c.revision == AGENT_PROMPTS_REVISION))
+        db.commit()
+    initialize_schema(engine)
+    initialize_schema(engine)
+    with app.state.sessions() as db:
+        assert db.get(supervisor.AssistantRunContext, result["investigation_id"]).agent_prompts is None
+
+
+def test_expired_result_runs_again(setup_case):
+    """新增反馈使旧版失效，重新调查必须读取反馈。"""
+    from app.tickets.service import record_station_report
+
+    app, staff, _, script, create = setup_case
+    url = create()
+    assert staff.post(url.split("/assistant")[0] + "/start").is_success
+    first = staff.post(url, json={}).json()
+    assert script.reports[0]["证据"]["凭证"]
+    with app.state.sessions() as db:
+        record_station_report(db, int(url.split("/")[4]), "missing")
+    assert staff.get(url).json()["is_current"] is False
+    second = staff.post(url, json={}).json()
+    assert not second["reused"] and second["evidence_version"] != first["evidence_version"]
+    assert any(s["tool"] == "read_station_feedback" for s in second["steps"])

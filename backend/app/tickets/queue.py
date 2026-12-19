@@ -39,10 +39,10 @@ def _ticket_facts():
                        .correlate(Ticket).scalar_subquery())
     step = func.json_each(InvestigationRun.steps).table_valued("value", joins_implicitly=True)
     signature_step = select(1).select_from(step).where(
-        func.json_extract(step.c.value, "$.agent") == "客服签收调查",
+        func.json_extract(step.c.value, "$.agent").in_(("签收子 Agent", "客服签收调查")),
     ).correlate(InvestigationRun).exists()
     recent_investigation = (
-        select(case((SupportInvestigationResult.number.is_not(None), "recorded"), else_="failed"))
+        select(case((InvestigationRun.status == "完成", "recorded"), else_="failed"))
         .select_from(AssistantRunContext)
         .join(InvestigationRun, InvestigationRun.number == AssistantRunContext.number)
         .outerjoin(SupportInvestigationResult, SupportInvestigationResult.number == InvestigationRun.number)
