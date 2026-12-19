@@ -72,10 +72,17 @@ def initialize_schema(engine: Engine) -> None:
             ))
         if PROMPT_REVISION not in applied:
             Base.metadata.create_all(connection, tables=PROMPT_TABLES)
+            connection.execute(revisions.insert().values(
+                revision=PROMPT_REVISION, applied_at=datetime.now(timezone.utc),
+            ))
+        # 已应用初始迁移的库也要补齐新增场景，不能覆盖用户发布的版本。
+        existing = set(connection.scalars(select(PromptTemplate.key)))
+        missing = {key: scene for key, scene in SCENES.items() if key not in existing}
+        if missing:
             timestamp = datetime.now(timezone.utc)
             connection.execute(PromptTemplate.__table__.insert(), [
                 {"key": key, "label": scene.label, "active_version": 1, "activated_at": timestamp.isoformat()}
-                for key, scene in SCENES.items()
+                for key, scene in missing.items()
             ])
             connection.execute(PromptVersion.__table__.insert(), [
                 {
@@ -83,9 +90,8 @@ def initialize_schema(engine: Engine) -> None:
                     "content_sha256": sha256(scene.default_content.encode("utf-8")).hexdigest(),
                     "created_at": timestamp.isoformat(), "published_at": timestamp.isoformat(),
                 }
-                for key, scene in SCENES.items()
+                for key, scene in missing.items()
             ])
-            connection.execute(revisions.insert().values(revision=PROMPT_REVISION, applied_at=timestamp))
         if ASSISTANT_CONTEXT_REVISION not in applied:
             Base.metadata.create_all(connection, tables=ASSISTANT_CONTEXT_TABLES)
             connection.execute(revisions.insert().values(

@@ -198,3 +198,73 @@ def test_expired_result_runs_again(setup_case):
     second = staff.post(url, json={}).json()
     assert not second["reused"] and second["evidence_version"] != first["evidence_version"]
     assert any(s["tool"] == "read_station_feedback" for s in second["steps"])
+
+
+def test_transfer_during_report(setup_case):
+    """普通客服在模型运行中被转派后不能获得草稿或回看。"""
+    from sqlalchemy import select
+    from app.auth.models import Account
+    from app.tickets.models import Ticket
+    from test_assistant_knowledge import sign_in
+
+    app, staff, _, script, create = setup_case
+    sign_in(staff, "support01")
+    url = create()
+
+    def transfer():
+        """模拟其他会话修改负责人。"""
+        with app.state.sessions() as db, db.begin():
+            ticket = db.get(Ticket, int(url.split("/")[4]))
+            ticket.assignee_id = db.scalar(select(Account.id).where(Account.username == "test-admin"))
+
+    script.callback = transfer
+    assert staff.post(url, json={"include_draft": True}).status_code == 403
+    assert staff.get(url).status_code == 403
+    assert staff.post(url, json={}).status_code == 403
+
+
+def test_plan_upgrade_and_publish(setup_case):
+    """旧库补场景，重启后主管仍绑定已发布版本。"""
+    from sqlalchemy import delete
+    from app.core.migrations import initialize_schema
+    from app.prompts.models import PromptTemplate, PromptVersion
+    from test_assistant_knowledge import publish_style, read_context
+
+    app, staff, _, _, create = setup_case
+    scene = supervisor.PLAN_SCENE
+    with app.state.sessions() as db, db.begin():
+        engine = db.get_bind()
+        db.execute(delete(PromptVersion).where(PromptVersion.template_key == scene))
+        db.execute(delete(PromptTemplate).where(PromptTemplate.key == scene))
+    initialize_schema(engine)
+    version = publish_style(staff, scene, "优先核实物流。")
+    initialize_schema(engine)
+    result = staff.post(create(), json={}).json()
+    context = read_context(staff, result["investigation_id"])
+    assert context["prompt_key"] == scene and context["prompt_version"] == version == 2
+
+
+def test_tools_exhausted(setup_case, monkeypatch):
+    """总工具预算独立于主管决策预算。"""
+    _, staff, _, _, create = setup_case
+    monkeypatch.setattr(supervisor, "MAX_TOOLS", 1)
+    result = staff.post(create(), json={}).json()
+    assert result["status"] == "partial"
+    assert not any(s["tool"] == "read_station_records" for s in result["steps"])
+
+
+def test_report_timeout(setup_case, monkeypatch):
+    """超时报告不能稍后补写成功或发布草稿。"""
+    from threading import Event
+
+    _, staff, _, script, create = setup_case
+    url = create("PE-1005", "物流异常")
+    release = Event()
+    script.callback = lambda: release.wait(5)
+    monkeypatch.setattr(supervisor, "MAX_SECONDS", 1)
+    try:
+        result = staff.post(url, json={"include_draft": True}).json()
+    finally:
+        release.set()
+    assert script.reports and result["status"] == "partial" and result["draft"] is None
+    assert staff.get(url).json() == result

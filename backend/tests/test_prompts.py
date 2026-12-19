@@ -43,7 +43,7 @@ def client(tmp_path):
 def test_defaults_and_draft_publish_rollback(client):
     templates = client.get(PROMPTS).json()
     assert [(row["key"], row["active_version"]) for row in templates] == [
-        ("buyer_logistics_reply", 1), ("support_ticket_draft", 1),
+        ("buyer_logistics_reply", 1), ("support_supervisor_plan", 1), ("support_ticket_draft", 1),
     ]
     default = client.get(f"{BUYER_SCENE}/versions").json()[0]
     assert default["published_at"] and default["created_by"] is None
