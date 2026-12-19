@@ -40,10 +40,50 @@
 
 ## Agent 设计
 
-- **主 Agent**（LangChain `create_agent`）：绑定 4 个只读工具——`list_my_orders`、`query_tracking`、`investigate_signature`、`search_logistics_faq`。买家身份取自服务端会话，工具只能查本人订单。
-- **签收调查子 Agent**（LangGraph `StateGraph`）：读最新签收扫描，按「驿站代收 / 本人签收 / 无签收记录」三路条件分支，各支路只查对应凭证（驿站入库与取件记录、签收凭证），最后汇总结论。子图只接收订单号，不接对话历史。
-- **作用边界**：主图递归上限 12 步；主 Agent 只负责回复与决策，工单创建、回复发布仍由买家确认与客服操作。
-- **流式输出**：只向页面推送主 Agent 的文本增量；工具调用轮不输出中间文字。
+### 买家侧 · UserAgent
+
+**一个主 Agent 负责对话和工具选择。** [买家主流程](backend/app/assistant/service.py) 用 LangChain `create_agent` 绑定四个只读工具。服务端从登录会话确定买家身份，只允许查询本人的订单。
+
+| 买家提问 | 主 Agent 调用的工具 |
+| --- | --- |
+| 我有哪些订单？ | `list_my_orders` 查询订单列表 |
+| 这单到哪里了？ | `query_tracking` 读取物流扫描 |
+| 显示签收了，但我没收到 | `investigate_signature` 核对签收扫描与凭证 |
+| 驿站代收后怎么取件？ | `search_logistics_faq` 检索买家可见的知识库 |
+
+其中，[签收调查](backend/app/assistant/investigation.py) 是工具内部的 LangGraph 子图。它根据扫描来源查询驿站入库与取件记录，或上门签收凭证，再把结果交回主 Agent。页面只流式展示主 Agent 的答复。仍需人工核实时，由买家确认提交工单。
+
+### 客服侧 · StaffAgent
+
+**一个主管 Agent 按需调度四个子 Agent。** [主管图](backend/app/assistant/supervisor.py) 用 LangGraph `StateGraph` 编排工单调查与起草。主管根据已有证据和缺口选择下一步，子 Agent 将结果交回主管，彼此不直接调用。
+
+```mermaid
+flowchart TD
+    A([客服发起调查或起草]) --> B[校验工单权限并加载证据]
+    B --> S[主管 Agent]
+    S <--> L[物流子 Agent]
+    S <--> P[签收子 Agent]
+    S <--> K[规则子 Agent]
+    S <--> R[报告与草稿子 Agent]
+    S -->|收尾| V[复验工单权限与证据版本]
+    V -->|通过| E([保存运行记录并返回客服复核])
+    V -->|冲突| X([拒绝返回过期或越权结果])
+    classDef lead fill:#522239,stroke:#b66489,color:#fff0f6
+    classDef worker fill:#fde8f1,stroke:#b66489,color:#522239
+    class S lead
+    class L,P,K,R worker
+```
+
+| 子 Agent | 职责 |
+| --- | --- |
+| 物流 | 读取目标运单最近两次扫描，标记运输异常或长时间未更新 |
+| [签收](backend/app/assistant/support_investigation.py) | 根据扫描来源核对驿站记录或上门凭证，有驿站反馈时一并核对 |
+| 规则 | 检索客服内部处理规范，区分通用条款与本单事实 |
+| [报告与草稿](backend/app/assistant/ticket_assistant.py) | 汇总已核实事实、待核实事项与下一步建议，按需生成待审核的买家回复 |
+
+**以签收争议为例**，客服点击「AI 签收调查」后，主管先派物流子 Agent 读取扫描，再派签收子 Agent 核对凭证。若只有驿站代收扫描，缺少入库记录，报告会把实际入库情况列为待核实。客服点击「用本次调查起草」时，系统复验所选调查的证据版本，复用原始材料、检索处理规范并生成草稿。最终由客服审核发布。
+
+物流异常和包裹破损工单只要求物流取证。破损工单会预加载买家陈述，物流扫描本身无法证明商品完好或判定责任。主管的必查项、重试次数和耗时由代码限制，未完成的调查不能作为完整证据复用。
 
 ## 知识库混合检索
 
@@ -100,7 +140,7 @@ Push-Location backend
 try { & .\.venv\Scripts\python.exe -m pytest -q } finally { Pop-Location }
 ```
 
-共 71 项后端测试，使用独立临时数据库；数据文件在 `backend/data/parcel.db`，普通重启会补齐缺少的样例并保留已有记录。
+共 85 项后端测试，使用独立临时数据库。[客服编排测试](backend/tests/test_supervisor_orchestration.py) 使用脚本化假模型，覆盖工单路由、证据复用、权限复验和超时降级。演示数据保存在 `backend/data/parcel.db`，普通重启会补齐缺少的样例并保留已有记录。
 
 **管理员**（维护知识库、Prompt、查看全局 AI 调查）：
 
@@ -122,7 +162,7 @@ try { & .\.venv\Scripts\python.exe -m app.auth.bootstrap_admin your-admin '管�
 
 ```
 backend/app/
-  assistant/    主 Agent、签收调查子图、回复草稿、运行追踪
+  assistant/    买家主 Agent 与只读工具、客服主管与四个子 Agent、运行追踪
   auth/         会话与角色
   knowledge/    知识库、分块、向量检索、混合排序
   logistics/    物流事件、签收凭证
